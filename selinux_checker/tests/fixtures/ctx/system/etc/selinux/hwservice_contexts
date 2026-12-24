@@ -1,0 +1,2 @@
+demo.hwservice       u:object_r:system_t:s0
+bad.hwservice u:object_r:missing_t:s0

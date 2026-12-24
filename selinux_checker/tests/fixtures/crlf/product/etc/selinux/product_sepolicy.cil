@@ -1,0 +1,1 @@
+(allow system_t system_data_file (file (write)))

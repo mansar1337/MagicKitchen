@@ -1,0 +1,3 @@
+Error: Could not validate key "domain" for value "missing_t" on line: 3 in file: "vendor/etc/selinux/seapp_contexts": Expecting a valid SELinux type
+Error: Could not validate
+Error: Reading file: "vendor/etc/selinux/seapp_contexts" line: 3 name: "domain" value: "missing_t"

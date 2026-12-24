@@ -1,0 +1,7 @@
+libsepol.context_from_record: type missing_t is not defined
+libsepol.context_from_record: could not create context structure
+system/etc/selinux/file_contexts: line 7 has invalid context u:object_r:missing_t:s0
+libsepol.context_from_record: type missing_t is not defined
+libsepol.context_from_record: could not create context structure
+system/etc/selinux/file_contexts: line 7 has invalid context u:object_r:missing_t:s0
+Error: could not load context file from system/etc/selinux/file_contexts

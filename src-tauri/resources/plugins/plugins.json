@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "coloros16-hals",
+      "name": "ColorOS 16/17 Hals",
+      "description": "Oplus power, thermal, charging and performance HAL overlay for ColorOS 16/17 (odm + vendor) with fs_config and file_contexts metadata.",
+      "version": "",
+      "author": "",
+      "file": "coloros16-hals.zip",
+      "bundled": true,
+      "added_at": ""
+    },
+    {
+      "id": "coloros17-engineer-hal",
+      "name": "ColorOS 17 Engineer Hal",
+      "description": "Oplus Engineer AIDL HAL service with its init script and VINTF manifest for ColorOS 17 (odm).",
+      "version": "",
+      "author": "",
+      "file": "coloros17-engineer-hal.zip",
+      "bundled": true,
+      "added_at": ""
+    }
+  ],
+  "dismissed": []
+}

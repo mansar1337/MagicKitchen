@@ -1,0 +1,46 @@
+# Rust
+**/target/
+src-tauri/target/
+**/*.rs.bk
+*.pdb
+# Keep lockfiles committed for reproducible builds.
+!Cargo.lock
+!src-tauri/Cargo.lock
+!selinux_checker/Cargo.lock
+
+# Local firmware/image fixtures (often several gigabytes)
+Magic_flyme/
+*.img
+payload.bin
+
+# Node
+node_modules/
+dist/
+.vite/
+*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# Bundled helper binaries (downloaded/installed separately, not shipped in git)
+tools/bin/
+
+# Tauri
+src-tauri/target/
+src-tauri/gen/schemas/

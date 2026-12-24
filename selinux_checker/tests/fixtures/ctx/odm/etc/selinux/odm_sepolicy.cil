@@ -1,0 +1,1 @@
+(allow vendor_t vendor_file (file (read)))

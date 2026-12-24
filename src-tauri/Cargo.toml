@@ -1,0 +1,65 @@
+[package]
+name = "magickitchen"
+version = "0.1.0"
+description = "Android .img kitchen — unpack, pack, and modify system images"
+authors = ["MagicKitchen Team"]
+license = "MIT"
+repository = ""
+edition = "2021"
+
+[lib]
+name = "magickitchen_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+binrw = "0.15"
+ext4 = "0.9"
+flate2 = "1"
+lz4 = "1"
+zstd = "0.13"
+crc32fast = "1"
+walkdir = "2"
+# Чтение содержимого .apk: это zip, а декодировать ресурсы ради
+# простого списка файлов не нужно.
+zip = { version = "4", default-features = false, features = ["deflate"] }
+tempfile = "3"
+chrono = "0.4"
+open = "5"
+sha2 = "0.10"
+brotli = "7"
+liblzma = "0.3"
+rayon = "1.10"
+indicatif = "0.17"
+hex = "0.4"
+futures = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "sync", "time"] }
+bzip2 = "0.5"
+# Проверка split-SELinux (secilc/checkfc/checkseapp + автоисправления).
+selinux_checker = { path = "../selinux_checker" }
+
+# Только для тестов: `tar` — эталонный читатель, которым проверяется
+# собственный writer из fs/tarwriter.rs.
+[dev-dependencies]
+tar = "0.4"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3

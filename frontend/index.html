@@ -1,0 +1,1218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MagicKitchen</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- ─── Titlebar (своя рамка вместо системной) ───────────────────── -->
+    <header class="titlebar">
+      <div class="titlebar-drag" data-tauri-drag-region>
+        <span class="titlebar-title">MagicKitchen</span>
+      </div>
+      <div class="titlebar-controls">
+        <button class="titlebar-btn" id="win-minimize" type="button" aria-label="Minimize" title="Minimize">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <line x1="1" y1="6" x2="11" y2="6" stroke="currentColor" stroke-width="1"/>
+          </svg>
+        </button>
+        <button class="titlebar-btn" id="win-maximize" type="button" aria-label="Maximize" title="Maximize">
+          <svg class="tb-icon tb-icon-maximize" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="8" height="8" stroke="currentColor" stroke-width="1"/>
+          </svg>
+          <svg class="tb-icon tb-icon-restore" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <rect x="4" y="1" width="7" height="7" stroke="currentColor" stroke-width="1"/>
+            <path d="M1 3.5V11h7.5" stroke="currentColor" stroke-width="1"/>
+          </svg>
+        </button>
+        <button class="titlebar-btn titlebar-btn-close" id="win-close" type="button" aria-label="Close" title="Close">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <line x1="2" y1="2" x2="10" y2="10" stroke="currentColor" stroke-width="1"/>
+            <line x1="10" y1="2" x2="2" y2="10" stroke="currentColor" stroke-width="1"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ─── Sidebar ──────────────────────────────────────────────────── -->
+    <nav class="sidebar">
+      <div class="sidebar-header">
+        <div class="logo">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="3" y="3" width="18" height="18" rx="2"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <path d="M21 15l-5-5L5 21"/>
+          </svg>
+        </div>
+        <span class="logo-text">MagicKitchen</span>
+      </div>
+
+      <nav class="nav-tabs">
+        <button class="nav-tab active" data-tab="projects">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>
+            <polyline points="9 22 9 12 15 12 15 22"/>
+          </svg>
+          <span>Projects</span>
+        </button>
+        <button class="nav-tab" data-tab="images">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="3" y="3" width="18" height="18" rx="2"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <path d="M21 15l-5-5L5 21"/>
+          </svg>
+          <span>Images</span>
+        </button>
+        <button class="nav-tab" data-tab="plugins">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5"/>
+            <path d="M12 8.5v7M8.5 11v3M15.5 11v3"/>
+          </svg>
+          <span>Plugins</span>
+        </button>
+        <button class="nav-tab" data-tab="explorer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M4 6h16M4 12h16M4 18h10"/>
+          </svg>
+          <span>Explorer</span>
+        </button>
+        <button class="nav-tab" data-tab="tools" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"/>
+            <line x1="4" y1="10" x2="4" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="12"/>
+            <line x1="12" y1="8" x2="12" y2="3"/>
+            <line x1="20" y1="21" x2="20" y2="16"/>
+            <line x1="20" y1="12" x2="20" y2="3"/>
+            <line x1="1" y1="14" x2="7" y2="14"/>
+            <line x1="9" y1="8" x2="15" y2="8"/>
+            <line x1="17" y1="16" x2="23" y2="16"/>
+          </svg>
+          <span>Tools</span>
+        </button>
+        <button class="nav-tab" data-tab="settings" type="button" aria-current="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="storage-info">
+          <span class="storage-label" id="storage-label">Projects stored in</span>
+          <span class="storage-path">~/MagicKitchen</span>
+        </div>
+      </div>
+    </nav>
+
+    <!-- ─── Main Content ──────────────────────────────────────────────── -->
+    <main class="main-content">
+      <!-- Projects View -->
+      <section id="view-projects" class="view active is-empty">
+        <header class="view-header">
+          <h1>Projects</h1>
+          <button class="btn btn-accent" id="btn-new-project">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            <span>New Project</span>
+          </button>
+        </header>
+
+        <div class="projects-grid" id="projects-grid">
+          <!-- Projects will be rendered here -->
+        </div>
+      </section>
+
+      <!-- Images View -->
+      <section id="view-images" class="view">
+        <header class="view-header">
+          <button class="btn btn-ghost" id="btn-back-projects">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="15 18 9 12 15 6"/>
+            </svg>
+          </button>
+          <h1 id="current-project-name">Images</h1>
+        </header>
+
+        <div class="images-toolbar">
+          <button class="btn btn-ghost" id="btn-import-images">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <span>Import Images</span>
+          </button>
+          <button class="btn btn-ghost" id="btn-import-folder">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
+
+            </svg>
+            <span>Import Folder</span>
+          </button>
+          <button class="btn btn-ghost" id="btn-change-location">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Change Location</span>
+          </button>
+          <div class="images-selection-tools hidden" id="images-selection-tools">
+            <span class="images-selection-count hidden" id="images-selection-count"></span>
+            <button class="btn btn-ghost" id="btn-select-all-images" type="button">Select all</button>
+            <button class="btn btn-accent" id="btn-unpack-selected-images" type="button" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              <span id="unpack-selected-label">Unpack selected</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="images-list" id="images-list">
+          <!-- Images will be rendered here -->
+        </div>
+
+        <div class="images-list images-list-sections hidden" id="sections-list-wrap">
+          <div class="section-header">
+            <span>Unpacked sections</span>
+            <span class="partition-count" id="section-count">0</span>
+          </div>
+          <div class="images-list" id="sections-list">
+            <!-- Unpacked sections will be rendered here -->
+          </div>
+        </div>
+      </section>
+
+      <!-- Plugins View -->
+      <section id="view-plugins" class="view">
+        <header class="view-header">
+          <div class="view-header-copy">
+            <h1>Plugins</h1>
+            <p class="view-subtitle">Overlay packages that add or replace files in unpacked sections and merge their fs_config and file_contexts metadata.</p>
+          </div>
+          <div class="view-header-actions">
+            <button class="btn btn-ghost" id="btn-plugins-refresh" type="button" title="Reload plugins and project sections">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 12a9 9 0 11-3-6.7"/>
+                <polyline points="21 3 21 9 15 9"/>
+              </svg>
+              <span>Refresh</span>
+            </button>
+            <button class="btn btn-accent" id="btn-import-plugin" type="button">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              <span>Add plugin</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="plugins-toolbar">
+          <div class="plugins-target">
+            <label class="field-label plugins-target-label" for="plugins-project">Project</label>
+            <select class="modal-input plugins-project-select" id="plugins-project"></select>
+            <span class="plugins-target-hint" id="plugins-target-hint"></span>
+          </div>
+        </div>
+
+        <div class="plugins-note hidden" id="plugins-note" role="status"></div>
+        <div class="plugins-list" id="plugins-list"></div>
+      </section>
+
+      <!-- Explorer View -->
+      <section id="view-explorer" class="view">
+        <header class="view-header view-header-tight">
+          <h1>Explorer</h1>
+          <div class="explorer-toolbar">
+            <select class="modal-input explorer-select" id="explorer-section"></select>
+            <input
+              type="search"
+              class="search-input explorer-search"
+              id="explorer-search"
+              placeholder="Filter this folder…"
+              spellcheck="false"
+              autocomplete="off"
+            />
+            <button class="btn btn-ghost explorer-refresh" id="explorer-refresh" type="button" title="Reload folder">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 12a9 9 0 11-3-6.7"/>
+                <polyline points="21 3 21 9 15 9"/>
+              </svg>
+            </button>
+            <button class="btn btn-ghost explorer-up" id="explorer-up" type="button" title="Go to parent folder" aria-label="Go to parent folder">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <button class="btn btn-ghost explorer-dex hidden" id="explorer-dex" type="button" title="Open the dex editor for this apk">
+              Edit dex
+            </button>
+            <button class="btn btn-accent explorer-build hidden" id="explorer-build" type="button" title="Rebuild apk from edited smali or resources">
+              Build apk
+            </button>
+          </div>
+        </header>
+
+        <div class="explorer-body">
+          <div class="explorer-side">
+            <nav class="explorer-crumbs" id="explorer-crumbs"></nav>
+            <div class="explorer-list-head" aria-hidden="true">
+              <span>Name</span>
+              <span>Size</span>
+            </div>
+            <div class="explorer-list" id="explorer-list" role="list" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tools View -->
+      <section id="view-tools" class="view">
+        <header class="view-header">
+          <h1>Tools</h1>
+        </header>
+
+        <div class="tools-list">
+          <div class="tool-group">
+            <button
+              class="tool-group-toggle"
+              id="tool-group-selinux-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="tool-group-selinux"
+            >
+              <span class="tool-group-name">SELinux</span>
+              <svg class="tool-group-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="tool-group-items" id="tool-group-selinux">
+              <button class="tool-item" type="button" data-tool="selinux-checker">
+                <span>SELinux Checker</span>
+              </button>
+              <button class="tool-item" type="button" data-tool="selinux-precompiler">
+                <span>SELinux Precompiler</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="tool-group">
+            <button
+              class="tool-group-toggle"
+              id="tool-group-super-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="tool-group-super"
+            >
+              <span class="tool-group-name">Super</span>
+              <svg class="tool-group-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="tool-group-items" id="tool-group-super">
+              <button class="tool-item" type="button" data-tool="super-pack">
+                <span>Super Pack</span>
+              </button>
+              <button class="tool-item" type="button" data-tool="super-info">
+                <span>Super info dumper</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Settings View -->
+      <section id="view-settings" class="view">
+        <header class="view-header view-header-copy">
+          <div>
+            <h1>Settings</h1>
+            <p class="view-subtitle">Appearance and workspace information</p>
+          </div>
+        </header>
+
+        <div class="settings-layout">
+          <section class="settings-group" aria-labelledby="settings-appearance-title">
+            <div class="settings-group-heading">
+              <h2 id="settings-appearance-title">Appearance</h2>
+              <p>Adjust the workspace without changing image contents.</p>
+            </div>
+            <fieldset class="settings-theme-fieldset">
+              <legend>Color theme</legend>
+              <p class="settings-theme-description">Choose the workspace background.</p>
+              <div class="settings-theme-options" role="radiogroup" aria-label="Color theme">
+                <label class="theme-option" for="settings-theme-amoled">
+                  <input id="settings-theme-amoled" name="settings-theme" type="radio" value="amoled" />
+                  <span class="theme-preview theme-preview-amoled" aria-hidden="true">
+                    <span class="theme-preview-sidebar"></span>
+                    <span class="theme-preview-content"><i></i><i></i><b></b></span>
+                  </span>
+                  <span class="theme-option-copy"><strong>AMOLED black</strong><small>True black surfaces</small></span>
+                </label>
+                <label class="theme-option" for="settings-theme-graphite">
+                  <input id="settings-theme-graphite" name="settings-theme" type="radio" value="graphite" />
+                  <span class="theme-preview theme-preview-graphite" aria-hidden="true">
+                    <span class="theme-preview-sidebar"></span>
+                    <span class="theme-preview-content"><i></i><i></i><b></b></span>
+                  </span>
+                  <span class="theme-option-copy"><strong>Graphite</strong><small>Soft charcoal surfaces</small></span>
+                </label>
+              </div>
+            </fieldset>
+            <label class="settings-row" for="settings-reduced-motion">
+              <span class="settings-row-copy">
+                <strong>Reduce motion</strong>
+                <span>Minimize view transitions and decorative animation.</span>
+              </span>
+              <input class="settings-toggle" id="settings-reduced-motion" type="checkbox" />
+            </label>
+          </section>
+
+          <section class="settings-group" aria-labelledby="settings-workspace-title">
+            <div class="settings-group-heading">
+              <h2 id="settings-workspace-title">Workspace</h2>
+              <p>Where MagicKitchen keeps its project folders.</p>
+            </div>
+            <div class="settings-path-row">
+              <span class="settings-row-copy">
+                <strong>Kitchen folder</strong>
+                <span class="settings-path" id="settings-kitchen-path">Loading…</span>
+              </span>
+              <span class="settings-readonly">Read only</span>
+            </div>
+            <p class="settings-footnote">Move a project with <strong>Change Location</strong> in Images</p>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <!-- ─── Modal: Pack Section ───────────────────────────────────────── -->
+    <div class="modal-overlay" id="modal-pack">
+      <div class="modal">
+        <h2 class="modal-title">Pack section</h2>
+        <div class="modal-body">
+          <div class="modal-image-info">
+            <div class="info-row">
+              <span class="info-label">Section</span>
+              <span class="info-value" id="pack-section-name"></span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Contents</span>
+              <span class="info-value" id="pack-section-info"></span>
+            </div>
+          </div>
+
+          <label class="field-label" for="pack-output">Output image</label>
+          <input type="text" class="modal-input" id="pack-output" spellcheck="false" />
+
+          <label class="field-label" for="pack-format">Format</label>
+          <select class="modal-input" id="pack-format">
+            <option value="ext4">ext4</option>
+            <option value="sparse">Android sparse (ext4)</option>
+            <option value="erofs">EROFS</option>
+          </select>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="pack-use-fs-config" checked />
+            <span>Restore owners, permissions and SELinux labels from config/</span>
+          </label>
+          <label class="checkbox-row" id="pack-compress-row">
+            <input type="checkbox" id="pack-compress" checked />
+            <span>Compress data (EROFS only)</span>
+          </label>
+          <div class="pack-compress-level hidden" id="pack-compress-level-row">
+            <div class="pack-compress-level-head">
+              <label class="field-label" for="pack-compress-level">Compression level</label>
+              <span class="pack-compress-level-value" id="pack-compress-level-value">9</span>
+            </div>
+            <input
+              type="range"
+              class="pack-slider"
+              id="pack-compress-level"
+              min="0"
+              max="12"
+              step="1"
+              value="9"
+              aria-label="EROFS compression level"
+            />
+            <div class="pack-slider-scale" aria-hidden="true">
+              <span>0</span>
+              <span class="pack-slider-hint">Higher — smaller image, slower pack</span>
+              <span>12</span>
+            </div>
+          </div>
+        </div>
+        <div class="modal-actions pack-actions">
+          <button class="btn btn-ghost" id="btn-cancel-pack">Cancel</button>
+          <button class="btn btn-accent" id="btn-confirm-pack">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Pack</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Modal: Super Pack ─────────────────────────────────────────── -->
+    <div class="modal-overlay" id="modal-super-pack">
+      <div class="modal modal-wide super-pack-modal">
+        <h2 class="modal-title">Super Pack</h2>
+        <div class="modal-body">
+          <div class="modal-image-info">
+            <div class="info-row">
+              <span class="info-label">Project</span>
+              <span class="info-value" id="super-pack-project"></span>
+            </div>
+          </div>
+
+          <label class="field-label" for="super-output">Output image</label>
+          <input type="text" class="modal-input" id="super-output" spellcheck="false" value="super.img" />
+
+          <div class="super-pack-row">
+            <div>
+              <label class="field-label" for="super-layout">Layout</label>
+              <select class="modal-input" id="super-layout">
+                <option value="a-only">A-only</option>
+                <option value="ab">A/B</option>
+                <option value="virtual-ab">Virtual A/B</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="super-partition-type">Partition type</label>
+              <select class="modal-input" id="super-partition-type">
+                <option value="readonly">readonly</option>
+                <option value="none">none</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="super-pack-row">
+            <div>
+              <label class="field-label" for="super-group-preset">Group name</label>
+              <select class="modal-input" id="super-group-preset">
+                <option value="qti_dynamic_partitions">qti_dynamic_partitions</option>
+                <option value="main">main</option>
+                <option value="mot_dp_group">mot_dp_group</option>
+                <option value="xiaomi_dynamic_partitions">xiaomi_dynamic_partitions</option>
+                <option value="__custom__">Custom…</option>
+              </select>
+              <input
+                type="text"
+                class="modal-input super-group-custom hidden"
+                id="super-group-custom"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="Custom group name"
+              />
+            </div>
+            <div>
+              <label class="field-label" for="super-size">Super size (bytes)</label>
+              <input type="number" class="modal-input" id="super-size" min="4096" step="4096" value="8589934592" />
+              <div class="field-hint" id="super-size-hint"></div>
+            </div>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="super-sparse" checked />
+            <span>Sparse image output</span>
+          </label>
+
+          <label class="field-label">Partition images</label>
+          <div class="partition-toolbar">
+            <span class="partition-count" id="super-partition-count">0 selected</span>
+            <button class="btn btn-ghost" type="button" id="btn-super-select-all">Select all</button>
+          </div>
+          <div class="partition-list super-partition-list" id="super-partition-list"></div>
+          <p class="field-hint super-pack-note" id="super-pack-note"></p>
+        </div>
+        <div class="modal-actions pack-actions">
+          <button class="btn btn-ghost" id="btn-cancel-super-pack" type="button">Cancel</button>
+          <button class="btn btn-accent" id="btn-confirm-super-pack" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Pack</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Modal: Super info dumper ─────────────────────────────────── -->
+    <div class="modal-overlay" id="modal-super-info">
+      <div class="modal modal-wide super-info-modal">
+        <h2 class="modal-title">Super info dumper</h2>
+        <div class="modal-body">
+          <div class="modal-image-info">
+            <div class="info-row">
+              <span class="info-label">Project</span>
+              <span class="info-value" id="super-info-project"></span>
+            </div>
+          </div>
+
+          <label class="field-label" for="super-info-image">Super image</label>
+          <div class="super-info-picker">
+            <select class="modal-input" id="super-info-image"></select>
+            <button class="btn btn-ghost" id="btn-super-info-browse" type="button">Choose file…</button>
+          </div>
+          <div class="super-info-path" id="super-info-path"></div>
+          <div class="super-info-content" id="super-info-content"></div>
+        </div>
+        <div class="modal-actions pack-actions">
+          <button class="btn btn-ghost" id="btn-super-info-close" type="button">Close</button>
+          <button class="btn btn-accent" id="btn-super-info-copy" type="button" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="13" height="13" rx="2"/>
+              <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+            </svg>
+            <span>Copy lpdump</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Modal: Extract Files ──────────────────────────────────────── -->
+    <div class="modal-overlay" id="modal-extract-files">
+      <div class="modal modal-wide">
+        <h2 class="modal-title">Extract files</h2>
+        <div class="modal-body">
+          <div class="modal-image-info">
+            <div class="info-row">
+              <span class="info-label">Image</span>
+              <span class="info-value" id="extract-image-name"></span>
+            </div>
+          </div>
+
+          <input
+            type="search"
+            class="search-input"
+            id="extract-search"
+            placeholder="Search by path, e.g. system/bin/…"
+            spellcheck="false"
+            autocomplete="off"
+          />
+
+          <div class="partition-toolbar">
+            <span class="partition-count" id="extract-count">0 matches</span>
+            <button class="btn btn-ghost" type="button" id="btn-extract-select-all">Select all</button>
+          </div>
+
+          <div class="partition-list" id="extract-list"></div>
+
+          <label class="field-label" for="extract-output">Output folder</label>
+          <input type="text" class="modal-input" id="extract-output" spellcheck="false" />
+        </div>
+        <div class="modal-actions pack-actions">
+          <button class="btn btn-ghost" id="btn-cancel-extract">Cancel</button>
+          <button class="btn btn-accent" id="btn-confirm-extract">Extract</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Task List (bottom-right dock) ────────────────────────────── -->
+    <aside class="task-dock" id="task-dock" aria-label="Kitchen tasks">
+      <div class="task-dock-window">
+        <div class="task-dock-halo" aria-hidden="true"></div>
+        <div class="task-dock-panel" id="task-dock-panel">
+          <div class="task-dock-clip" id="task-dock-clip">
+            <div class="task-dock-inner">
+              <div class="task-dock-head">
+                <span class="task-dock-title">Tasks</span>
+                <span class="task-dock-summary" id="task-dock-summary"></span>
+                <button class="task-dock-clear" id="task-dock-clear" type="button" disabled>Clear</button>
+              </div>
+              <div class="task-dock-list" id="task-dock-list" role="list">
+                <div class="task-empty">No tasks yet</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button
+        class="task-dock-tab"
+        id="task-dock-tab"
+        type="button"
+        aria-expanded="false"
+        aria-controls="task-dock-panel"
+        title="Tasks"
+      >
+        <span class="task-dock-icon" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 6h11M9 12h11M9 18h11"/>
+            <path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>
+          </svg>
+        </span>
+        <span>Tasks</span>
+        <span class="task-dock-badge hidden" id="task-dock-badge"></span>
+      </button>
+    </aside>
+
+    <!-- ─── Progress Bar (Bottom) ────────────────────────────────────── -->
+    <div class="progress-container" id="progress-container" role="status" aria-live="polite" aria-label="Operation progress">
+      <div class="progress-bar" id="progress-bar"></div>
+      <div class="progress-label" id="progress-label"></div>
+    </div>
+
+    <!-- ─── Modal: Create Project ──────────────────────────────────────── -->
+    <div class="modal-overlay" id="modal-create-project">
+      <div class="modal">
+        <h2 class="modal-title">Create Project</h2>
+        <input
+          type="text"
+          class="modal-input"
+          id="input-project-name"
+          placeholder="Project name"
+          maxlength="50"
+          autocomplete="off"
+        />
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="btn-cancel-project">Cancel</button>
+          <button class="btn btn-accent" id="btn-confirm-project">Create</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Modal: Delete Project ─────────────────────────────────────── -->
+    <div class="modal-overlay" id="modal-delete-project">
+      <div class="modal delete-project-modal">
+        <h2 class="modal-title">Delete project?</h2>
+        <p class="delete-project-message">Are you sure you want to delete this project?</p>
+        <div class="delete-project-target">
+          <span class="delete-project-name" id="delete-project-name"></span>
+          <span class="delete-project-path" id="delete-project-path"></span>
+        </div>
+        <p class="delete-project-warning">This will permanently remove the project folder and all its images, unpacked sections and plugin changes.</p>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="btn-cancel-delete-project" type="button">Cancel</button>
+          <button class="btn btn-danger" id="btn-confirm-delete-project" type="button">Delete project</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Modal: Delete Unpacked Section ────────────────────────────── -->
+    <div class="modal-overlay" id="modal-delete-section">
+      <div class="modal delete-project-modal">
+        <h2 class="modal-title">Delete unpacked section?</h2>
+        <p class="delete-project-message">Are you sure you want to delete this unpacked section?</p>
+        <div class="delete-project-target">
+          <span class="delete-project-name" id="delete-section-name"></span>
+          <span class="delete-project-path" id="delete-section-path"></span>
+        </div>
+        <p class="delete-project-warning">This will permanently remove the section folder, its fs_config / file_contexts sidecars and plugin backups for this section. The original image is kept.</p>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="btn-cancel-delete-section" type="button">Cancel</button>
+          <button class="btn btn-danger" id="btn-confirm-delete-section" type="button">Delete section</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Folder picker: вместо белого системного диалога ─────────── -->
+    <div class="modal-overlay" id="modal-folder-picker">
+      <div class="modal modal-wide folder-picker-modal">
+        <h2 class="modal-title" id="folder-picker-title">Choose folder</h2>
+        <div class="folder-picker-path" id="folder-picker-path"></div>
+        <div class="folder-picker-list" id="folder-picker-list"></div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="btn-cancel-folder-picker" type="button">Cancel</button>
+          <button class="btn btn-accent" id="btn-confirm-folder-picker" type="button">Choose this folder</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Modal: Image Details ──────────────────────────────────────── -->
+    <div class="modal-overlay" id="modal-image-details">
+      <div class="modal modal-wide">
+        <h2 class="modal-title" id="modal-image-title">Image Details</h2>
+        <div class="modal-body">
+          <div class="modal-image-info" id="modal-image-info">
+            <!-- Image info will be rendered here -->
+          </div>
+          <div id="payload-panel" class="payload-panel hidden">
+            <div class="partition-toolbar">
+              <span class="partition-count" id="partition-count">Partitions</span>
+              <button class="btn btn-ghost" type="button" id="btn-select-all-partitions">Select all</button>
+            </div>
+            <input
+              type="search"
+              class="search-input"
+              id="partition-search"
+              placeholder="Search partitions…"
+              spellcheck="false"
+              autocomplete="off"
+            />
+            <div class="partition-list" id="partition-list"></div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="btn-close-image">Close</button>
+          <button class="btn btn-ghost" id="btn-extract-files">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <span>Extract files</span>
+          </button>
+          <button class="btn btn-accent" id="btn-unpack-image">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Unpack</span>
+          </button>
+          <button class="btn btn-ghost hidden" id="btn-super-extract-all" type="button">
+            <span>Extract all</span>
+          </button>
+          <button class="btn btn-accent hidden" id="btn-super-extract-selected" type="button">
+            <span>Extract selected</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Resources: проводник по таблице resources.arsc ─────────── -->
+    <div class="resources-overlay" id="resources-overlay">
+      <div class="resources-card">
+        <div class="resources-head">
+          <div class="editor-head-info"><span class="editor-name">resources.arsc</span><span class="editor-path" id="resources-path"></span></div>
+          <input class="search-input resources-search" id="resources-search" type="search" placeholder="Filter names or IDs" spellcheck="false" autocomplete="off" />
+          <span class="editor-state" id="resources-state">Saved</span>
+          <button class="editor-close" id="resources-close" type="button" aria-label="Close resources" title="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></svg></button>
+        </div>
+        <nav class="explorer-crumbs resources-crumbs" id="resources-crumbs"></nav>
+        <div class="resources-body">
+          <div class="resources-list" id="resources-list"></div>
+          <section class="resources-detail">
+            <div class="resources-detail-head"><strong id="resources-detail-title">Select a resource</strong><span id="resources-detail-meta"></span></div>
+            <div class="resources-entry-tools">
+              <input class="resources-entry-name" id="resources-entry-name" type="text" placeholder="Entry name" spellcheck="false" autocomplete="off" aria-label="Entry name" disabled />
+              <button class="btn btn-ghost" id="resources-add" type="button" title="Add a new entry to the selected resource type" disabled>Add entry</button>
+              <button class="btn btn-ghost btn-danger" id="resources-delete" type="button" title="Delete the selected resource from every configuration" disabled>Delete</button>
+            </div>
+            <textarea class="resources-value" id="resources-value" spellcheck="false" autocomplete="off" wrap="off" aria-label="Resource value JSON" disabled></textarea>
+          </section>
+        </div>
+        <div class="resources-actions">
+          <div class="resources-progress hidden" id="resources-progress" role="progressbar" aria-label="APKEditor progress" aria-valuemin="0" aria-valuemax="100">
+            <div class="resources-progress-bar" id="resources-progress-bar"></div>
+          </div>
+          <span class="resources-note" id="resources-note"></span>
+          <button class="btn btn-ghost hidden" id="resources-background" type="button">Run in background</button>
+          <button class="btn btn-ghost" id="resources-reset" type="button">Reset table</button>
+          <button class="btn btn-ghost" id="resources-save" type="button" disabled>Save table</button>
+          <button class="btn btn-accent" id="resources-build" type="button" disabled>Pack .arsc</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Dex editor: классы dex и правка smali внутри apk ────────── -->
+    <div class="dex-overlay" id="dex-overlay">
+      <div class="dex-card">
+        <header class="dex-head">
+          <div class="dex-head-info">
+            <span class="dex-title">Dex editor</span>
+            <span class="editor-path" id="dex-apk-name"></span>
+            <span class="dex-state" id="dex-state">Loading…</span>
+          </div>
+          <button class="btn btn-ghost dex-save" id="dex-save" type="button" title="Save the current smali class (Ctrl+S)" disabled>Save class</button>
+          <button class="btn btn-accent" id="dex-build" type="button" title="Save edits and rebuild the apk" disabled>Build apk</button>
+          <button class="editor-close" id="dex-close" type="button" aria-label="Close dex editor" title="Close (Esc)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="5" y1="5" x2="19" y2="19"/>
+              <line x1="19" y1="5" x2="5" y2="19"/>
+            </svg>
+          </button>
+        </header>
+
+        <nav class="dex-tabs" id="dex-tabs" aria-label="Dex files"></nav>
+
+        <div class="dex-body">
+          <aside class="dex-side">
+            <div class="dex-search-panel">
+              <div class="dex-search-row">
+                <input
+                  type="search"
+                  class="search-input dex-filter"
+                  id="dex-class-filter"
+                  placeholder="Filter classes…"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+              </div>
+              <div class="dex-search-modes" role="group" aria-label="Search mode">
+                <button class="dex-mode-btn active" id="dex-mode-classes" type="button" title="Filter classes in this dex" aria-pressed="true">Classes</button>
+                <button class="dex-mode-btn" id="dex-mode-names" type="button" title="Search class and method names in this dex" aria-pressed="false">Names</button>
+                <button class="dex-mode-btn" id="dex-search-code" type="button" title="Search methods, fields and strings in this dex" aria-pressed="false">Code</button>
+              </div>
+            </div>
+            <div class="dex-side-meta" id="dex-class-meta">Loading…</div>
+            <div class="dex-class-list" id="dex-class-list"></div>
+          </aside>
+
+          <section class="dex-main">
+            <div class="dex-class-head">
+              <div class="dex-class-head-info">
+                <span class="dex-class-name" id="dex-class-name">No class selected</span>
+                <span class="dex-class-path" id="dex-class-path"></span>
+              </div>
+              <span class="editor-caret" id="dex-caret">Ln 1, Col 1</span>
+              <select class="dex-method-jump" id="dex-method-jump" title="Jump to method" aria-label="Jump to method" disabled>
+                <option value="">Jump to method…</option>
+              </select>
+            </div>
+
+            <div class="editor-find hidden" id="dex-find">
+              <div class="editor-find-box">
+                <svg class="editor-find-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="11" cy="11" r="7"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input
+                  type="text"
+                  class="editor-find-input"
+                  id="dex-find-input"
+                  placeholder="Find in class"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+                <span class="editor-find-count" id="dex-find-count">0 / 0</span>
+                <button class="editor-find-btn" id="dex-find-prev" type="button" title="Previous match (Shift+Enter)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="18 15 12 9 6 15"/>
+                  </svg>
+                </button>
+                <button class="editor-find-btn" id="dex-find-next" type="button" title="Next match (Enter)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="6 9 12 15 18 9"/>
+                  </svg>
+                </button>
+                <button class="editor-find-btn" id="dex-find-close" type="button" title="Close (Esc)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <line x1="5" y1="5" x2="19" y2="19"/>
+                    <line x1="19" y1="5" x2="5" y2="19"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="editor-code-wrap">
+              <div class="editor-active-line" id="dex-active-line"></div>
+              <pre class="editor-code" id="dex-code" aria-hidden="true"></pre>
+              <div class="editor-gutter" id="dex-gutter" aria-hidden="true">
+                <div class="editor-gutter-numbers" id="dex-gutter-numbers"></div>
+                <div class="editor-gutter-active" id="dex-gutter-active"></div>
+              </div>
+              <textarea
+                class="editor-area"
+                id="dex-area"
+                spellcheck="false"
+                autocomplete="off"
+                wrap="off"
+                aria-label="Smali class source"
+                disabled
+              ></textarea>
+            </div>
+
+            <div class="dex-note" id="dex-note"></div>
+          </section>
+        </div>
+
+        <div class="dex-loading hidden" id="dex-loading">
+          <div class="dex-spinner" id="dex-spinner"></div>
+          <div class="dex-loading-title" id="dex-loading-title">Decoding dex files…</div>
+          <div class="dex-loading-desc" id="dex-loading-desc">APKEditor disassembles the apk into smali. This runs once per apk.</div>
+          <div class="dex-loading-progress hidden" id="dex-loading-progress" role="progressbar" aria-label="APKEditor progress" aria-valuemin="0" aria-valuemax="100">
+            <div class="dex-loading-progress-bar" id="dex-loading-progress-bar"></div>
+          </div>
+          <div class="dex-loading-actions">
+            <button class="btn btn-ghost hidden" id="dex-loading-background" type="button">Run in background</button>
+            <button class="btn btn-ghost hidden" id="dex-loading-close" type="button">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Editor: открывается на всё окно поверх проводника ──────── -->
+    <div class="editor-overlay" id="editor-overlay">
+      <div class="editor-card">
+        <div class="editor-head">
+          <div class="editor-head-info">
+            <span class="editor-name" id="editor-name"></span>
+            <span class="editor-path" id="editor-path"></span>
+          </div>
+          <span class="editor-caret" id="editor-caret">Ln 1, Col 1</span>
+          <span class="editor-state" id="editor-state">Saved</span>
+          <button class="editor-close" id="editor-close" type="button" aria-label="Close editor" title="Close (Esc)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="5" y1="5" x2="19" y2="19"/>
+              <line x1="19" y1="5" x2="5" y2="19"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- ─── Поиск по файлу ──────────────────────────────────────── -->
+        <div class="editor-find hidden" id="editor-find">
+          <div class="editor-find-box">
+            <svg class="editor-find-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input
+              type="text"
+              class="editor-find-input"
+              id="editor-find-input"
+              placeholder="Find"
+              spellcheck="false"
+              autocomplete="off"
+            />
+            <span class="editor-find-count" id="editor-find-count">0 / 0</span>
+            <button class="editor-find-btn" id="editor-find-prev" type="button" title="Previous match (Shift+Enter)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="18 15 12 9 6 15"/>
+              </svg>
+            </button>
+            <button class="editor-find-btn" id="editor-find-next" type="button" title="Next match (Enter)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <button class="editor-find-btn" id="editor-find-close" type="button" title="Close (Esc)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="5" y1="5" x2="19" y2="19"/>
+                <line x1="19" y1="5" x2="5" y2="19"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Подсветка лежит под прозрачной textarea: у textarea нет
+             своих спанов, а свой `pre` с теми же метриками совпадает
+             с ней символ в символ. -->
+        <div class="editor-code-wrap">
+          <div class="editor-active-line" id="editor-active-line"></div>
+          <pre class="editor-code" id="editor-code" aria-hidden="true"></pre>
+          <div class="editor-gutter" id="editor-gutter" aria-hidden="true">
+            <div class="editor-gutter-numbers" id="editor-gutter-numbers"></div>
+            <div class="editor-gutter-active" id="editor-gutter-active"></div>
+          </div>
+          <textarea
+            class="editor-area"
+            id="editor-area"
+            spellcheck="false"
+            autocomplete="off"
+            wrap="off"
+          ></textarea>
+        </div>
+
+        <div class="editor-note" id="editor-note"></div>
+        <div class="editor-actions">
+          <button class="btn btn-ghost" id="editor-revert" type="button">Revert</button>
+          <button class="btn btn-ghost hidden" id="editor-reset" type="button" title="Restore this XML entry from the apk">Reset XML</button>
+          <button class="btn btn-ghost" id="editor-open" type="button">Open externally</button>
+          <button class="btn btn-accent" id="editor-save" type="button">Save</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Modal: выбор dex для редактора ───────────────────────────── -->
+    <div class="modal-overlay" id="modal-apk-dex">
+      <div class="modal">
+        <h2 class="modal-title">Load dex files</h2>
+        <div class="modal-body">
+          <div class="modal-image-info">
+            <div class="info-row">
+              <span class="info-label">Apk</span>
+              <span class="info-value" id="apk-dex-name"></span>
+            </div>
+          </div>
+
+          <div class="apk-tool-note hidden" id="apk-tool-note">
+            <span id="apk-tool-text">APKEditor.jar not found — dex files cannot be disassembled.</span>
+            <button class="btn btn-ghost" id="btn-apk-tool" type="button">Choose APKEditor.jar</button>
+          </div>
+
+          <p class="field-hint" id="apk-dex-hint">
+            Select the dex files to load into the editor. APKEditor disassembles classes into
+            smali and rebuilds the apk from your edits.
+          </p>
+
+          <div class="dex-picker-head">
+            <span class="field-label">Dex files</span>
+            <button class="btn btn-ghost dex-picker-toggle" id="btn-apk-dex-toggle" type="button">Select all</button>
+          </div>
+          <div class="dex-picker-list" id="apk-dex-list" role="group" aria-label="Dex files"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="btn-cancel-apk-dex" type="button">Cancel</button>
+          <button class="btn btn-accent" id="btn-confirm-apk-dex" type="button" disabled>Load selected</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── SELinux Checker: проверка split-CIL и исправления ────────── -->
+    <div class="selinux-overlay" id="selinux-overlay">
+      <div class="selinux-card">
+        <header class="selinux-head">
+          <div class="selinux-head-info">
+            <span class="selinux-title">SELinux Checker</span>
+            <span class="editor-path" id="selinux-project"></span>
+          </div>
+          <button class="btn btn-ghost selinux-head-btn" id="selinux-settings-open" type="button">Settings</button>
+          <button class="editor-close" id="selinux-close" type="button" aria-label="Close SELinux Checker" title="Close (Esc)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="5" y1="5" x2="19" y2="19"/>
+              <line x1="19" y1="5" x2="5" y2="19"/>
+            </svg>
+          </button>
+        </header>
+
+        <div class="selinux-body">
+          <aside class="selinux-side">
+            <div class="selinux-section-head">
+              <span class="selinux-section-title">Partitions</span>
+              <button class="btn btn-ghost selinux-mini-btn" id="selinux-partitions-all" type="button">All</button>
+            </div>
+            <div class="selinux-partitions" id="selinux-partitions"></div>
+            <div class="selinux-partitions-empty hidden" id="selinux-partitions-empty"></div>
+
+            <div class="selinux-actions">
+              <button class="btn btn-accent" id="selinux-run" type="button">
+                <span id="selinux-run-label">Check</span>
+              </button>
+              <button class="btn btn-ghost hidden" id="selinux-fix" type="button" disabled>Fix SELinux</button>
+              <button class="btn btn-ghost hidden" id="selinux-background" type="button">Run in background</button>
+            </div>
+
+            <div class="selinux-progress hidden" id="selinux-progress" role="progressbar" aria-label="SELinux check progress" aria-valuemin="0" aria-valuemax="100">
+              <div class="selinux-progress-bar" id="selinux-progress-bar"></div>
+            </div>
+            <div class="selinux-progress-label" id="selinux-progress-label"></div>
+          </aside>
+
+          <section class="selinux-results">
+            <div class="selinux-status" id="selinux-status">Select partitions and run a check.</div>
+            <div class="selinux-result-meta" id="selinux-result-meta"></div>
+            <div class="selinux-notes hidden" id="selinux-notes"></div>
+            <div class="selinux-table-wrap hidden" id="selinux-table-wrap">
+              <table class="selinux-table">
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>File:line</th>
+                    <th>Message</th>
+                    <th>Fixable</th>
+                  </tr>
+                </thead>
+                <tbody id="selinux-table-body"></tbody>
+              </table>
+            </div>
+            <details class="selinux-log-details hidden" id="selinux-log-details">
+              <summary>Raw tool log</summary>
+              <pre class="selinux-log" id="selinux-log"></pre>
+            </details>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Modal: настройки SELinux Checker ─────────────────────────── -->
+    <div class="modal-overlay" id="modal-selinux-settings">
+      <div class="modal selinux-settings-modal">
+        <h2 class="modal-title">SELinux Checker settings</h2>
+        <div class="modal-body selinux-settings-body">
+          <label class="checkbox-row">
+            <input type="checkbox" id="selinux-setting-strict" />
+            <span>Strict neverallow check</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="selinux-setting-allow-plat" />
+            <span>Allow plat_sepolicy edits</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="selinux-setting-labels" />
+            <span>Check labels inside images</span>
+          </label>
+
+          <label class="field-label" for="selinux-setting-tools">Tools folder</label>
+          <div class="selinux-tools-row">
+            <input
+              type="text"
+              class="modal-input"
+              id="selinux-setting-tools"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="secilc, checkfc, checkseapp from PATH"
+            />
+            <button class="btn btn-ghost" id="selinux-tools-browse" type="button">Browse…</button>
+          </div>
+          <p class="field-hint">If empty, SELINUX_CHECKER_TOOLS or PATH is used.</p>
+          <div class="selinux-settings-note" id="selinux-settings-note"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="selinux-settings-cancel" type="button">Cancel</button>
+          <button class="btn btn-accent" id="selinux-settings-save" type="button">Save</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Modal: план исправлений SELinux ──────────────────────────── -->
+    <div class="modal-overlay" id="modal-selinux-fix">
+      <div class="modal modal-wide selinux-fix-modal">
+        <h2 class="modal-title">SELinux fixes</h2>
+        <div class="modal-body selinux-fix-body">
+          <div class="selinux-fix-list" id="selinux-fix-list"></div>
+          <pre class="selinux-diff" id="selinux-fix-diff"></pre>
+          <div class="selinux-fix-status" id="selinux-fix-status"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="selinux-fix-cancel" type="button">Cancel</button>
+          <button class="btn btn-ghost hidden" id="selinux-fix-background" type="button">Run in background</button>
+          <button class="btn btn-accent" id="selinux-fix-apply" type="button">Apply</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Modal: отчёт «что изменено» ──────────────────────────────── -->
+    <div class="modal-overlay" id="modal-selinux-applied">
+      <div class="modal modal-wide">
+        <h2 class="modal-title">SELinux: changes applied</h2>
+        <div class="modal-body">
+          <div class="selinux-applied-list" id="selinux-applied-list"></div>
+          <div class="selinux-backup-row">
+            <span class="info-label">Backup</span>
+            <span class="info-value selinux-backup-path" id="selinux-backup-path"></span>
+          </div>
+          <div class="selinux-applied-status" id="selinux-applied-status"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-accent" id="selinux-applied-close" type="button">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Resize Handles (окно без системной рамки) ───────────────── -->
+    <div class="resize-handle resize-n" data-resize="North"></div>
+    <div class="resize-handle resize-e" data-resize="East"></div>
+    <div class="resize-handle resize-s" data-resize="South"></div>
+    <div class="resize-handle resize-w" data-resize="West"></div>
+    <div class="resize-handle resize-ne" data-resize="NorthEast"></div>
+    <div class="resize-handle resize-nw" data-resize="NorthWest"></div>
+    <div class="resize-handle resize-se" data-resize="SouthEast"></div>
+    <div class="resize-handle resize-sw" data-resize="SouthWest"></div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

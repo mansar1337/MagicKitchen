@@ -1,0 +1,2 @@
+Open parenthesis without matching close at line 4 of vendor/etc/selinux/vendor_sepolicy.cil
+Failure adding vendor/etc/selinux/vendor_sepolicy.cil

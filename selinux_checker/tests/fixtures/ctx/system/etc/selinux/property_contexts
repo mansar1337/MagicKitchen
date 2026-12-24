@@ -1,0 +1,2 @@
+ro.demo.            u:object_r:system_t:s0
+ro.bad. u:object_r:missing_t:s0

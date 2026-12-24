@@ -1,0 +1,5366 @@
+/* ─── MagicKitchen — Minimal AMOLED Theme ──────────────────────────── */
+
+:root {
+  /* Нативные контролы (выпадающие списки, скроллбары) тоже должны быть
+     тёмными: без color-scheme WebKit рисует закрытый <select> светлым. */
+  color-scheme: dark;
+
+  /* Цветовая палитра */
+  --bg: #000000;
+  --surface: #0D0D0D;
+  --surface-2: #121212;
+  --border: #1F1F1F;
+  --text: #F5F5F5;
+  --text-secondary: #8A8A8A;
+  --accent: #4F8CFF;
+  --accent-glow: rgba(79, 140, 255, 0.3);
+  --accent-hover: #6BA3FF;
+  --danger: #FF6B4A;
+  --success: #00E5A0;
+
+  /* Отступы */
+  --pad-xs: 4px;
+  --pad-sm: 8px;
+  --pad-md: 16px;
+  --pad-lg: 24px;
+  --pad-xl: 32px;
+
+  /* Радиусы */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+
+  /* Своя рамка окна */
+  --titlebar-height: 38px;
+  --titlebar-btn-size: 46px;
+  --resize-border: 5px;
+  --resize-corner: 10px;
+
+  /* Колонка номеров строк в редакторе: хватает на пять цифр. */
+  --editor-gutter-width: 64px;
+
+  /* Шрифты */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Roboto", "Segoe UI", sans-serif;
+  --font-size-sm: 12px;
+  --font-size-md: 14px;
+  --font-size-lg: 16px;
+  --font-size-xl: 20px;
+  --font-size-2xl: 28px;
+
+  /* Анимации */
+  --transition-fast: 150ms ease-out;
+  --transition-normal: 250ms ease-out;
+  --transition-slow: 400ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* Keep keyboard focus visible without adding permanent chrome to the dense UI. */
+:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ─── Reset ─────────────────────────────────────────────────────────── */
+*, *::before, *::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font);
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Окно без системной рамки: подсветка по краям мы не рисуем, окно не
+     перетаскивается текстом, а рамку рисует приложение само. */
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+input,
+textarea,
+.mono,
+.storage-path {
+  user-select: text;
+}
+
+/* ─── Layout ────────────────────────────────────────────────────────── */
+#app {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  grid-template-rows: var(--titlebar-height) 1fr;
+  height: 100vh;
+  position: relative;
+}
+
+/* ─── Titlebar (своя рамка окна) ────────────────────────────────────── */
+.titlebar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  align-items: stretch;
+  height: var(--titlebar-height);
+  /* Настоящий AMOLED: рамка не должна светиться, поэтому она того же
+     чёрного, что и фон, и отделяется только тонкой линией снизу. */
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  z-index: 200;
+}
+
+.titlebar-drag {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding-left: var(--pad-md);
+  -webkit-app-region: drag;
+}
+
+.titlebar-title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.titlebar-controls {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.titlebar-btn {
+  width: var(--titlebar-btn-size);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: default;
+  padding: 0;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.titlebar-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.titlebar-btn:active {
+  background: var(--border);
+}
+
+.titlebar-btn-close:hover {
+  background: var(--danger);
+  color: #000;
+}
+
+.titlebar-btn-close:active {
+  background: #E0503A;
+  color: #000;
+}
+
+#win-maximize .tb-icon-restore {
+  display: none;
+}
+
+#app.maximized #win-maximize .tb-icon-maximize {
+  display: none;
+}
+
+#app.maximized #win-maximize .tb-icon-restore {
+  display: block;
+}
+
+/* В браузере (npm run dev) системной рамки нет — прячем свои кнопки и
+   отдаём освободившуюся строку содержимому. */
+#app.no-titlebar {
+  grid-template-rows: 0 1fr;
+}
+
+#app.no-titlebar .titlebar {
+  display: none;
+}
+
+/* ─── Resize Handles ────────────────────────────────────────────────── */
+.resize-handle {
+  position: fixed;
+  z-index: 300;
+}
+
+.resize-n, .resize-s {
+  left: var(--resize-border);
+  right: var(--resize-border);
+  height: var(--resize-border);
+  cursor: ns-resize;
+}
+
+.resize-n { top: 0; }
+.resize-s { bottom: 0; }
+
+.resize-e, .resize-w {
+  top: var(--resize-border);
+  bottom: var(--resize-border);
+  width: var(--resize-border);
+  cursor: ew-resize;
+}
+
+.resize-e { right: 0; }
+.resize-w { left: 0; }
+
+.resize-ne, .resize-nw, .resize-se, .resize-sw {
+  width: var(--resize-corner);
+  height: var(--resize-corner);
+}
+
+.resize-ne { top: 0; right: 0; cursor: nesw-resize; }
+.resize-nw { top: 0; left: 0; cursor: nwse-resize; }
+.resize-se { bottom: 0; right: 0; cursor: nwse-resize; }
+.resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+
+/* Разворачиваемое окно не должно цепляться за рамку при обратном
+   сворачивании мышью. */
+#app.maximized .resize-handle {
+  display: none;
+}
+
+/* ─── Sidebar ───────────────────────────────────────────────────────── */
+.sidebar {
+  grid-column: 1;
+  grid-row: 2;
+  width: 240px;
+  min-height: 0;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: var(--pad-lg);
+  flex-shrink: 0;
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding-bottom: var(--pad-lg);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--pad-lg);
+}
+
+.logo {
+  color: var(--text);
+  display: flex;
+  align-items: center;
+}
+
+.logo-text {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.nav-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+
+.nav-tab {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: var(--pad-sm) var(--pad-md);
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font);
+  font-size: var(--font-size-md);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  text-align: left;
+}
+
+.nav-tab:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.nav-tab.active {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.nav-tab[aria-current="page"] {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.nav-tab span {
+  display: inline-block;
+}
+
+.nav-tab.active span {
+  animation: nav-label-in 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes nav-label-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.nav-tab svg {
+  flex-shrink: 0;
+}
+
+.sidebar-footer {
+  padding-top: var(--pad-lg);
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.storage-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.storage-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.storage-path {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  font-family: "SF Mono", "Fira Code", monospace;
+  opacity: 0.7;
+  /* Длинный путь проекта переносится внутри колонки, а не вылезает
+     поверх основной области. */
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* ─── Settings ───────────────────────────────────────────────────────── */
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--pad-lg);
+  max-width: 1440px;
+}
+
+@media (min-width: 1100px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+  }
+}
+
+.settings-group {
+  padding: var(--pad-lg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+
+.settings-group-heading {
+  margin-bottom: var(--pad-md);
+}
+
+.settings-group-heading h2 {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+}
+
+.settings-group-heading p,
+.settings-row-copy span,
+.settings-footnote {
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.settings-row,
+.settings-path-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pad-lg);
+  min-height: 60px;
+  padding: var(--pad-sm) 0;
+  border-top: 1px solid var(--border);
+}
+
+.settings-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-row-copy strong {
+  font-size: var(--font-size-md);
+  font-weight: 500;
+}
+
+.settings-theme-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-theme-fieldset legend {
+  margin-bottom: 4px;
+  font-size: var(--font-size-md);
+  font-weight: 500;
+}
+
+.settings-theme-description {
+  margin-bottom: var(--pad-md);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.settings-theme-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--pad-md);
+}
+
+.theme-option {
+  position: relative;
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--pad-md);
+  min-width: 0;
+  padding: var(--pad-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.theme-option:hover {
+  border-color: #454b54;
+}
+
+.theme-option:has(input:checked) {
+  border-color: var(--accent);
+  background: rgba(79, 140, 255, 0.06);
+}
+
+.theme-option:has(input:focus-visible) {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.theme-option input {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.theme-option input[type="radio"] {
+  appearance: none;
+  border: 1px solid var(--text-secondary);
+  border-radius: 50%;
+  background: transparent;
+}
+
+.theme-option input[type="radio"]:checked {
+  border: 4px solid var(--accent);
+}
+
+.theme-option input[type="radio"]:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.theme-preview {
+  display: flex;
+  gap: 5px;
+  width: 132px;
+  height: 76px;
+  padding: 7px;
+  overflow: hidden;
+  border: 1px solid;
+  border-radius: 6px;
+}
+
+.theme-preview-amoled {
+  border-color: #292929;
+  background: #000;
+}
+
+.theme-preview-graphite {
+  border-color: #3a414a;
+  background: #111315;
+}
+
+.theme-preview-sidebar {
+  width: 27px;
+  flex: 0 0 auto;
+  border-radius: 3px;
+  background: var(--preview-sidebar);
+}
+
+.theme-preview-amoled .theme-preview-sidebar { --preview-sidebar: #0d0d0d; }
+.theme-preview-graphite .theme-preview-sidebar { --preview-sidebar: #20242a; }
+
+.theme-preview-content {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 7px 7px 1fr;
+  gap: 5px;
+  padding: 4px 2px;
+}
+
+.theme-preview-content i,
+.theme-preview-content b {
+  display: block;
+  border-radius: 2px;
+  background: var(--preview-line);
+}
+
+.theme-preview-amoled .theme-preview-content i { --preview-line: #282828; }
+.theme-preview-graphite .theme-preview-content i { --preview-line: #39414b; }
+.theme-preview-content b {
+  grid-column: 1 / -1;
+  background: var(--accent);
+  opacity: 0.72;
+}
+
+.theme-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding-right: 14px;
+}
+
+.theme-option-copy strong {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.theme-option-copy small {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.settings-toggle {
+  appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex: 0 0 auto;
+  margin: 0;
+  border: 1px solid var(--text-secondary);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.settings-toggle::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transition: transform var(--transition-fast), background-color var(--transition-fast);
+}
+
+.settings-toggle:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.settings-toggle:checked::before {
+  background: #fff;
+  transform: translateX(16px) scale(1.05);
+}
+
+.settings-toggle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.settings-path {
+  overflow-wrap: anywhere;
+  font-family: "SF Mono", "Fira Code", monospace;
+}
+
+.settings-readonly {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.settings-footnote {
+  margin-top: var(--pad-md);
+}
+
+@media (max-width: 560px) {
+  .settings-group {
+    padding: var(--pad-md);
+  }
+
+  .settings-row,
+  .settings-path-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: var(--pad-sm);
+  }
+
+  .settings-theme-options {
+    grid-template-columns: 1fr;
+  }
+
+  .theme-option {
+    grid-template-columns: 112px minmax(0, 1fr);
+  }
+
+  .theme-preview {
+    width: 112px;
+  }
+
+  .settings-readonly {
+    margin-left: auto;
+  }
+}
+
+html[data-theme="graphite"] {
+  --bg: #111315;
+  --surface: #181b1f;
+  --surface-2: #20242a;
+  --border: #30363d;
+  --text-secondary: #9da7b3;
+}
+
+html.reduced-motion *,
+html.reduced-motion *::before,
+html.reduced-motion *::after {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+}
+
+/* ─── Main Content ──────────────────────────────────────────────────── */
+.main-content {
+  grid-column: 2;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+  padding: var(--pad-xl);
+}
+
+/* ─── Views ─────────────────────────────────────────────────────────── */
+/* Представления лежат в одной ячейке сетки: при смене вкладки старое
+   ещё растворяется, а новое уже проявляется на его месте. */
+.view {
+  display: none;
+  grid-area: 1 / 1;
+  min-width: 0;
+  transition:
+    opacity 340ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 380ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.view.active,
+.view.leaving {
+  display: block;
+  will-change: opacity, transform, filter;
+}
+
+/* Liquid-glass переход текста: входящее представление выплывает снизу
+   и расфокусируется, уходящее — поднимается вверх и тает в blur. */
+.view.entering {
+  opacity: 0;
+  transform: translateY(14px);
+  filter: blur(12px);
+  transition: none;
+}
+
+.view.leaving {
+  z-index: 1;
+  opacity: 0;
+  transform: translateY(-12px);
+  filter: blur(10px);
+  pointer-events: none;
+  transition-duration: 290ms, 320ms, 300ms;
+}
+
+.view-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--pad-xl);
+  padding-bottom: var(--pad-md);
+  border-bottom: 1px solid var(--border);
+}
+
+.view-header h1 {
+  font-size: var(--font-size-2xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.view-header-copy {
+  min-width: 0;
+}
+
+.view-subtitle {
+  margin-top: var(--pad-xs);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  max-width: 72ch;
+}
+
+.view-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  flex-shrink: 0;
+  margin-left: var(--pad-md);
+}
+
+/* Проводник занимает всю высоту, поэтому отступ снизу у него меньше. */
+.view-header-tight {
+  margin-bottom: var(--pad-md);
+}
+
+/* ─── Buttons ───────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: var(--pad-sm) var(--pad-md);
+  border: none;
+  border-radius: var(--radius-md);
+  font-family: var(--font);
+  font-size: var(--font-size-md);
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  outline: none;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.btn-accent {
+  background: var(--accent);
+  color: #000;
+}
+
+.btn-accent:hover {
+  background: var(--accent-hover);
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+
+.btn-accent:active {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.btn-ghost:hover {
+  background: var(--surface);
+  border-color: var(--text-secondary);
+}
+
+.btn-ghost:active {
+  transform: scale(0.98);
+}
+
+.btn-danger {
+  background: transparent;
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+
+.btn-danger:hover {
+  background: rgba(255, 107, 74, 0.1);
+}
+
+/* ─── Projects Grid ─────────────────────────────────────────────────── */
+.projects-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--pad-md);
+}
+
+/* Пустой список проектов занимает всю высоту вкладки и центрируется:
+   иначе плашка «No projects yet» прилипает к заголовку. */
+#view-projects.is-empty.active {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - var(--titlebar-height) - var(--pad-xl) * 2);
+}
+
+#view-projects.is-empty .projects-grid {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+
+#view-projects.is-empty .empty-state {
+  padding: 0;
+}
+
+.project-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--pad-lg);
+  cursor: pointer;
+  transition: all var(--transition-normal);
+  position: relative;
+  overflow: hidden;
+}
+
+.project-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--transition-normal);
+}
+
+.project-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+
+.project-card:hover::before {
+  opacity: 1;
+}
+
+.project-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: var(--pad-sm);
+}
+
+.project-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.project-name {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  margin-bottom: var(--pad-xs);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.project-path {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  font-family: "SF Mono", "Fira Code", monospace;
+  opacity: 0.7;
+  word-break: break-all;
+}
+
+.project-delete-btn {
+  padding: var(--pad-xs);
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+}
+
+.project-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-md);
+  margin-top: var(--pad-md);
+  padding-top: var(--pad-md);
+  border-top: 1px solid var(--border);
+}
+
+.project-meta-item {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-xs);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+/* ─── Images List ───────────────────────────────────────────────────── */
+.images-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pad-sm);
+  margin-bottom: var(--pad-lg);
+}
+
+.images-selection-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  margin-left: auto;
+}
+
+.images-selection-count {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.images-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.image-item {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-md);
+  padding: var(--pad-md);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.image-item:hover {
+  background: var(--surface);
+}
+
+.image-item.selected {
+  background: rgba(79, 140, 255, 0.1);
+}
+
+.image-item.selected:hover {
+  background: rgba(79, 140, 255, 0.16);
+}
+
+.image-select {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 32px;
+  cursor: pointer;
+}
+
+.image-select-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.image-select-checkbox:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.image-item-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  flex-shrink: 0;
+  transition: transform var(--transition-fast), border-color var(--transition-fast);
+}
+
+.image-item:hover .image-item-icon {
+  transform: scale(1.05);
+  border-color: var(--accent);
+}
+
+.image-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.image-item-name {
+  font-size: var(--font-size-md);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.image-item-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-md);
+  margin-top: 2px;
+}
+
+.image-item-format {
+  font-size: var(--font-size-sm);
+  color: var(--accent);
+  background: rgba(79, 140, 255, 0.1);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: "SF Mono", "Fira Code", monospace;
+  text-transform: uppercase;
+}
+
+.image-item-size {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.image-item-actions {
+  display: flex;
+  gap: var(--pad-xs);
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.image-item:hover .image-item-actions {
+  opacity: 1;
+}
+
+.image-action-btn {
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--transition-fast);
+}
+
+.image-action-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.image-action-btn.danger:hover {
+  background: rgba(255, 107, 74, 0.1);
+  color: var(--danger);
+}
+
+/* ─── Progress Bar ─────────────────────────────────────────────────── */
+.progress-container {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: var(--bg);
+  z-index: 100;
+  opacity: 0;
+  transition: opacity var(--transition-normal);
+}
+
+.progress-container.active {
+  opacity: 1;
+}
+
+.progress-bar {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width var(--transition-slow);
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+
+.progress-container.active .progress-bar {
+  height: 5px;
+}
+
+/* Стадия упаковки: полоса всего 5px, поэтому текст живёт над ней,
+   а не внутри — иначе его не разобрать. */
+.progress-label {
+  position: absolute;
+  bottom: 14px;
+  right: 132px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 2px var(--pad-sm);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.progress-label:empty {
+  display: none;
+}
+
+/* ─── Modals ────────────────────────────────────────────────────────── */
+/* Блюр рисуется отдельным слоем под диалогом: backdrop-filter на самом
+   контейнере с окном в WebKit может на кадр перекрыть содержимое. */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility 0s linear 320ms;
+}
+
+.modal-overlay::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-color: rgba(0, 0, 0, 0.72);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  opacity: 0;
+  transition: opacity 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Модалки бывают вложенными: из карточки образа открывается распаковка
+   файлов, из неё — список разделов. Уровень задаём явно, потому что
+   порядок в разметке не должен решать, кто окажется поверх. */
+#modal-create-project {
+  z-index: 200;
+}
+
+#modal-delete-project,
+#modal-delete-section {
+  z-index: 200;
+}
+
+#modal-image-details {
+  z-index: 200;
+}
+
+#modal-apk-dex {
+  z-index: 200;
+}
+
+#modal-pack {
+  z-index: 210;
+}
+
+#modal-extract-files {
+  z-index: 220;
+}
+
+#modal-super-pack {
+  z-index: 230;
+}
+
+#modal-super-info {
+  z-index: 235;
+}
+
+.modal-overlay.active {
+  visibility: visible;
+  pointer-events: auto;
+  transition: visibility 0s;
+}
+
+.modal-overlay.active::before {
+  opacity: 1;
+  transition-duration: 300ms;
+}
+
+.modal {
+  position: relative;
+  z-index: 1;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--pad-xl);
+  width: 400px;
+  max-width: 90vw;
+  opacity: 0;
+  transform: translateY(12px) scale(0.96);
+  filter: blur(12px);
+  transition:
+    opacity 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Модалка подстраивается под окно: растёт по ширине, но никогда
+   не выходит за его высоту — длинные списки скроллятся внутри. */
+.modal-wide {
+  width: min(520px, 90vw);
+  max-height: calc(100vh - var(--pad-xl) * 2);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-wide .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-wide .modal-actions {
+  flex: 0 0 auto;
+  margin-top: var(--pad-md);
+}
+
+@media (max-height: 560px) {
+  .modal {
+    padding: var(--pad-lg);
+  }
+
+  .modal-wide {
+    max-height: calc(100vh - var(--pad-lg) * 2);
+  }
+
+  .modal-title {
+    margin-bottom: var(--pad-md);
+  }
+}
+
+.payload-panel {
+  margin-bottom: var(--pad-lg);
+}
+
+.payload-panel.hidden {
+  display: none;
+}
+
+.partition-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--pad-sm);
+}
+
+.partition-count {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+/* Поле поиска: и в списке разделов payload, и в списке файлов образа. */
+.search-input {
+  width: 100%;
+  padding: var(--pad-sm) var(--pad-md);
+  margin-bottom: var(--pad-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  outline: none;
+  transition: border-color var(--transition-fast);
+}
+
+.search-input:focus {
+  border-color: var(--accent);
+}
+
+.search-input::placeholder {
+  color: var(--text-secondary);
+}
+
+.search-input::-webkit-search-cancel-button {
+  filter: invert(0.5);
+  cursor: pointer;
+}
+
+.partition-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: min(280px, 40vh);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.partition-item {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: var(--pad-sm) var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.partition-item:last-child {
+  border-bottom: none;
+}
+
+.partition-item:hover {
+  background-color: var(--surface);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.partition-item input {
+  accent-color: var(--accent);
+}
+
+.partition-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  /* В списке файлов пути длинные: без обрезки они растягивают строку. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.partition-item-meta {
+  flex: 0 0 auto;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.modal-overlay.active .modal {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  filter: blur(0);
+  transition-duration: 280ms, 420ms, 340ms;
+}
+
+.modal-title {
+  font-size: var(--font-size-xl);
+  font-weight: 600;
+  margin-bottom: var(--pad-lg);
+  letter-spacing: -0.01em;
+}
+
+.modal-input {
+  width: 100%;
+  padding: var(--pad-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--font-size-md);
+  outline: none;
+  transition: border-color var(--transition-fast);
+  margin-bottom: var(--pad-lg);
+}
+
+.modal-input:focus {
+  border-color: var(--accent);
+}
+
+.modal-input::placeholder {
+  color: var(--text-secondary);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--pad-sm);
+}
+
+.delete-project-modal {
+  width: min(440px, 90vw);
+}
+
+.delete-project-modal .modal-title {
+  margin-bottom: var(--pad-sm);
+}
+
+.delete-project-message {
+  margin-bottom: var(--pad-md);
+  color: var(--text);
+  font-size: var(--font-size-md);
+}
+
+.delete-project-target {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--pad-md);
+  padding: var(--pad-sm) var(--pad-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.delete-project-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.delete-project-path {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  font-family: "SF Mono", "Fira Code", monospace;
+  overflow-wrap: anywhere;
+}
+
+.delete-project-warning {
+  margin-bottom: var(--pad-lg);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.modal-image-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pad-sm);
+  margin-bottom: var(--pad-lg);
+}
+
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--pad-sm) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.info-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.info-value {
+  font-size: var(--font-size-md);
+  font-weight: 500;
+}
+
+/* ─── Sections ────────────────────────────────────────────────────────── */
+
+.images-list-sections {
+  margin-top: var(--pad-lg);
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--pad-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* `!important` обязателен: панели вроде `.editor-pane` задают свой
+   `display`, и без него правило ниже перебивало бы скрытие. */
+.hidden {
+  display: none !important;
+
+}
+
+.image-action-btn.accent {
+  color: var(--accent);
+}
+
+/* ─── Pack dialog ────────────────────────────────────────────────────── */
+
+/* Полоса прогресса живёт внизу экрана, а не внутри модалки, поэтому
+   содержимое диалога не должно под неё заезжать. */
+.pack-actions {
+  margin-top: var(--pad-lg);
+}
+
+.field-label {
+  display: block;
+  margin-bottom: var(--pad-xs);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--pad-sm);
+  margin-bottom: var(--pad-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  accent-color: var(--accent);
+  margin-top: 2px;
+}
+
+/* Уровень сжатия EROFS: ползунок вместо одного флага «сжато/нет». */
+.pack-compress-level {
+  margin-bottom: var(--pad-sm);
+}
+
+.pack-compress-level-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--pad-sm);
+  margin-bottom: var(--pad-xs);
+}
+
+.pack-compress-level-head .field-label {
+  margin-bottom: 0;
+}
+
+.pack-compress-level-value {
+  min-width: 28px;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--accent);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.pack-slider:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.pack-compress-level.is-disabled .pack-slider {
+  opacity: 0.45;
+}
+
+.pack-compress-level.is-disabled .pack-compress-level-head,
+.pack-compress-level.is-disabled .pack-slider-scale {
+  opacity: 0.5;
+}
+
+.pack-compress-level-head,
+.pack-slider-scale {
+  transition: opacity var(--transition-fast);
+}
+
+/* ─── Super Pack ────────────────────────────────────────────────────── */
+.super-pack-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--pad-sm) var(--pad-md);
+  align-items: start;
+}
+
+.super-pack-row > div {
+  min-width: 0;
+}
+
+.super-pack-row .modal-input {
+  margin-bottom: 0;
+}
+
+.super-pack-row .field-hint {
+  margin: var(--pad-xs) 0 0;
+}
+
+.super-group-custom {
+  margin-top: var(--pad-xs);
+}
+
+.super-pack-modal .checkbox-row {
+  margin-top: var(--pad-md);
+}
+
+.super-partition-list {
+  max-height: min(220px, 30vh);
+}
+
+.super-pack-note {
+  margin: var(--pad-sm) 0 0;
+  min-height: 1.2em;
+}
+
+.super-pack-note.error {
+  color: var(--danger);
+}
+
+/* ─── Super info dumper ─────────────────────────────────────────────── */
+.super-info-modal {
+  width: min(680px, 92vw);
+}
+
+.super-info-picker {
+  display: flex;
+  align-items: stretch;
+  gap: var(--pad-sm);
+  margin-bottom: var(--pad-xs);
+}
+
+.super-info-picker .modal-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.super-info-picker .btn {
+  flex: 0 0 auto;
+}
+
+.super-info-path {
+  margin-bottom: var(--pad-md);
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.super-info-path:empty {
+  display: none;
+}
+
+.super-info-content {
+  min-height: 96px;
+}
+
+.super-info-status {
+  padding: var(--pad-md);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+.super-info-status.error {
+  border-color: rgba(255, 107, 74, 0.35);
+  color: var(--danger);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.super-info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--pad-sm);
+  margin-bottom: var(--pad-md);
+}
+
+.super-info-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--pad-sm) var(--pad-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.super-info-card-label {
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.super-info-card-value {
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.super-info-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: var(--pad-sm) 0 var(--pad-xs);
+}
+
+.super-info-section-head .field-label {
+  margin-bottom: 0;
+}
+
+.super-info-section-meta {
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.super-info-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.super-info-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.super-info-table th {
+  padding: var(--pad-sm) var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.super-info-table td {
+  padding: var(--pad-sm) var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  vertical-align: top;
+}
+
+.super-info-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.super-info-name,
+.super-info-group,
+.super-info-attr {
+  font-family: "SF Mono", "Fira Code", monospace;
+  white-space: nowrap;
+}
+
+.super-info-size {
+  white-space: nowrap;
+}
+
+.super-info-exact {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.super-info-raw {
+  margin-top: var(--pad-md);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.super-info-raw summary {
+  padding: var(--pad-sm) var(--pad-md);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  user-select: none;
+}
+
+.super-info-raw summary:hover {
+  color: var(--text);
+}
+
+.super-info-raw[open] summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.super-info-lpdump {
+  max-height: 280px;
+  margin: 0;
+  padding: var(--pad-md);
+  overflow: auto;
+  color: var(--text);
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  tab-size: 4;
+  white-space: pre;
+  user-select: text;
+}
+
+@media (max-width: 560px) {
+  .super-pack-row {
+    grid-template-columns: 1fr;
+  }
+
+  .super-info-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .super-info-picker {
+    flex-direction: column;
+  }
+}
+
+.pack-slider {
+  --slider-fill: 75%;
+  display: block;
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pack-slider:disabled {
+  cursor: default;
+}
+
+.pack-slider:focus-visible {
+  outline: none;
+}
+
+.pack-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--slider-fill),
+    var(--border) var(--slider-fill),
+    var(--border) 100%
+  );
+}
+
+.pack-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  transition: box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+
+.pack-slider:hover:not(:disabled)::-webkit-slider-thumb,
+.pack-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px rgba(79, 140, 255, 0.16);
+}
+
+.pack-slider:active:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.08);
+}
+
+.pack-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.pack-slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.pack-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.pack-slider-scale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pad-sm);
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.pack-slider-hint {
+  flex: 1;
+  text-align: center;
+  opacity: 0.85;
+}
+
+select.modal-input {
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  /* Своя стрелка вместо системной: нативный вид закрытого select
+     остаётся белым даже поверх тёмного фона. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238A8A8A' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
+  padding-right: 36px;
+}
+
+select.modal-input option {
+  background-color: var(--surface-2);
+  color: var(--text);
+}
+
+/* ─── Дерево файлов образа ─────────────────────────────────────────── */
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-xs);
+  padding: var(--pad-xs) var(--pad-md) var(--pad-xs) calc(var(--pad-md) + var(--depth) * 16px);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.tree-row:last-child {
+  border-bottom: none;
+}
+
+.tree-row:hover {
+  background-color: var(--surface);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+@keyframes tree-row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tree-row-enter {
+  animation: tree-row-enter 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--enter-index, 0) * 18ms);
+}
+
+/* Кнопка раскрытия: у файлов она есть, но пустая — иначе строка
+   «поехала» бы влево относительно файлов без каталога. */
+.tree-twisty {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.tree-twisty:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.tree-twisty-icon {
+  display: block;
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.tree-twisty-open .tree-twisty-icon {
+  transform: rotate(90deg);
+}
+
+.tree-twisty-empty {
+  cursor: default;
+}
+
+.tree-label {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.tree-label input {
+  accent-color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.tree-name {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  color: var(--accent);
+  transition: color var(--transition-fast);
+}
+
+.tree-name svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.tree-row:hover .tree-name {
+  color: var(--accent-hover);
+}
+
+.tree-label-text {
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-meta {
+  flex: 0 0 auto;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* ─── Explorer: проводник по разделу ────────────────────────────────── */
+.explorer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.explorer-select {
+  width: auto;
+  min-width: 140px;
+  max-width: 240px;
+  margin: 0;
+  padding: var(--pad-sm) 36px var(--pad-sm) var(--pad-md);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.explorer-search {
+  width: auto;
+  flex: 0 1 260px;
+  margin: 0;
+}
+
+/* Пока проект не открыт, проводником пользоваться нечем — и видно это
+   по приглушённым полям, а не только по неработающему клику. */
+.explorer-select:disabled,
+.explorer-search:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.explorer-refresh {
+  padding: var(--pad-sm) var(--pad-md);
+  flex: 0 0 auto;
+}
+
+.explorer-up { padding: var(--pad-sm) var(--pad-md); flex: 0 0 auto; }
+.explorer-up:disabled { opacity: 0.45; cursor: default; }
+
+.explorer-body {
+  display: flex;
+  gap: var(--pad-md);
+  height: calc(100vh - var(--titlebar-height) - 140px);
+  min-height: 320px;
+}
+
+.explorer-side {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.explorer-crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--pad-xs);
+  padding: var(--pad-sm) var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  flex: 0 0 auto;
+}
+
+.crumb {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: color var(--transition-fast);
+}
+
+.crumb:hover {
+  color: var(--accent);
+}
+
+.crumb-current {
+  color: var(--accent);
+  cursor: default;
+}
+
+.crumb-sep {
+  color: var(--text-secondary);
+  opacity: 0.5;
+}
+
+.explorer-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.explorer-list-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 82px;
+  gap: var(--pad-sm);
+  padding: 7px var(--pad-md) 6px 48px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  background: rgba(0, 0, 0, 0.18);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.explorer-list-head span:last-child {
+  text-align: right;
+}
+
+.explorer-state {
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: var(--pad-xl);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.explorer-state strong {
+  color: var(--text);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
+
+.explorer-state span:not(.explorer-state-mark) {
+  max-width: 360px;
+  font-size: var(--font-size-sm);
+}
+
+.explorer-state-mark {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 4px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--accent);
+  font-size: 18px;
+}
+
+.explorer-state-error strong {
+  color: var(--danger);
+}
+
+.explorer-state-error .btn {
+  margin-top: 8px;
+}
+
+.explorer-row-spinner {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: explorer-spin 700ms linear infinite;
+}
+
+@keyframes explorer-spin {
+  to { transform: rotate(360deg); }
+}
+
+.explorer-empty {
+  padding: var(--pad-lg);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+.explorer-row {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  min-height: 38px;
+  padding: 5px var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.explorer-row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  background-color: rgba(79, 140, 255, 0.08);
+}
+
+.explorer-row-type {
+  flex: 0 0 72px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-align: right;
+}
+
+.explorer-row-size {
+  min-width: 82px;
+  text-align: right;
+}
+
+.explorer-row:last-child {
+  border-bottom: none;
+}
+
+.explorer-row:hover {
+  background-color: var(--surface);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.explorer-row.selected {
+  background-color: rgba(79, 140, 255, 0.12);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.explorer-row-icon {
+  flex: 0 0 auto;
+  display: flex;
+  color: var(--text-secondary);
+  transition: color var(--transition-fast), transform var(--transition-fast);
+}
+
+.explorer-row:hover .explorer-row-icon,
+.explorer-row.selected .explorer-row-icon,
+.resources-row:hover .explorer-row-icon,
+.resources-row.selected .explorer-row-icon {
+  color: var(--accent);
+  transform: translateX(1px);
+}
+
+.explorer-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-row-size {
+  flex: 0 0 auto;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.explorer-row-open {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateX(4px);
+  pointer-events: none;
+  transition:
+    opacity var(--transition-fast),
+    transform var(--transition-fast),
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.explorer-row:hover .explorer-row-open,
+.explorer-row:focus-within .explorer-row-open,
+.explorer-row-open:focus-visible {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.explorer-row-open:hover {
+  background-color: var(--surface-2);
+  color: var(--text);
+}
+
+/* Таблица ресурсов остаётся JSON для APKEditor, но её структура выглядит
+   как проводник: пакеты, типы и записи открываются последовательно. */
+.resources-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: flex;
+  background: var(--bg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 200ms ease-out, visibility 200ms;
+}
+
+.resources-overlay.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.resources-card {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  padding-top: var(--titlebar-height);
+  filter: blur(12px);
+  transition: filter 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.resources-overlay.active .resources-card {
+  filter: blur(0);
+}
+
+.resources-head,
+.resources-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-md);
+  padding: var(--pad-sm) var(--pad-lg);
+  border-bottom: 1px solid var(--border);
+}
+
+.resources-search { margin-left: auto; width: min(300px, 35vw); }
+.resources-crumbs { margin: 0 var(--pad-lg); border: 1px solid var(--border); border-top: 0; }
+
+.resources-body {
+  display: grid;
+  grid-template-columns: minmax(260px, 34%) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  margin: 0 var(--pad-lg);
+  border: 1px solid var(--border);
+  border-top: 0;
+}
+
+.resources-list { min-width: 0; overflow-x: hidden; overflow-y: auto; border-right: 1px solid var(--border); }
+
+.resources-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: var(--pad-sm) var(--pad-md);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.resources-row:hover,
+.resources-row.selected {
+  background-color: rgba(79, 140, 255, 0.12);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.resources-detail { display: flex; min-width: 0; flex-direction: column; }
+.resources-detail-head { display: flex; flex-direction: column; gap: 3px; padding: var(--pad-md); border-bottom: 1px solid var(--border); }
+.resources-detail-head strong { font-family: "SF Mono", "Fira Code", monospace; font-size: var(--font-size-sm); }
+.resources-detail-head span { color: var(--text-secondary); font-family: "SF Mono", "Fira Code", monospace; font-size: var(--font-size-sm); }
+
+.resources-entry-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: var(--pad-sm) var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.resources-entry-name {
+  flex: 1;
+  min-width: 0;
+  padding: var(--pad-sm) var(--pad-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: var(--font-size-sm) "SF Mono", "Fira Code", monospace;
+  outline: none;
+}
+.resources-entry-name:focus { border-color: var(--accent); }
+.resources-entry-name:disabled { opacity: 0.5; }
+.resources-entry-tools .btn { flex: 0 0 auto; padding: var(--pad-sm) var(--pad-md); font-size: var(--font-size-sm); }
+
+.resources-value {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  border: 0;
+  padding: var(--pad-md);
+  color: var(--text);
+  background: var(--surface-2);
+  font: 13px/1.55 "SF Mono", "Fira Code", monospace;
+  outline: none;
+}
+.resources-value:disabled { opacity: 0.55; }
+.resources-actions {
+  position: relative;
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+}
+/* Сборка идёт поверх открытого редактора: нижняя глобальная полоса
+   остаётся под оверлеем, поэтому прогресс дублируется прямо над
+   кнопками, вместе с этапом в resources-note. */
+.resources-progress {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  right: 0;
+  height: 3px;
+  overflow: hidden;
+  background: var(--border);
+  pointer-events: none;
+}
+.resources-progress-bar {
+  width: 0%;
+  height: 100%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+  transition: width 160ms linear;
+}
+.resources-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resources-note.error { color: var(--danger); }
+
+@media (max-width: 700px) {
+  .resources-head { flex-wrap: wrap; padding-inline: var(--pad-md); }
+  .resources-search { order: 3; width: 100%; margin-left: 0; }
+  .resources-crumbs, .resources-body { margin-inline: var(--pad-md); }
+  .resources-body { grid-template-columns: 1fr; grid-template-rows: minmax(150px, 35%) minmax(0, 1fr); }
+  .resources-list { border-right: 0; border-bottom: 1px solid var(--border); }
+  .resources-entry-tools { flex-wrap: wrap; }
+  .resources-entry-name { flex-basis: 100%; }
+  .resources-actions { flex-wrap: wrap; }
+  .resources-note { flex-basis: 100%; }
+}
+
+/* Внутренний выбор папки использует ту же тёмную поверхность, что и
+   остальные модальные окна, и не вызывает белый системный file chooser. */
+.folder-picker-modal { max-width: 720px; }
+.folder-picker-path {
+  margin: 0 var(--pad-lg);
+  padding: var(--pad-sm) var(--pad-md);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  font: var(--font-size-sm) "SF Mono", "Fira Code", monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-picker-list {
+  min-height: 280px;
+  max-height: min(55vh, 520px);
+  margin: var(--pad-md) var(--pad-lg);
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.folder-picker-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: var(--pad-sm) var(--pad-md);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+.folder-picker-row:hover {
+  background-color: rgba(79, 140, 255, 0.12);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.folder-picker-row[disabled] { opacity: 0.45; cursor: default; }
+.folder-picker-row svg {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  transition: color var(--transition-fast), transform var(--transition-fast);
+}
+.folder-picker-row:hover:not([disabled]) svg {
+  color: var(--accent);
+  transform: scale(1.08);
+}
+.folder-picker-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-picker-empty {
+  padding: var(--pad-md);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+.folder-picker-empty.error { color: var(--danger); }
+
+/* ─── Explorer: редактор на всё окно ─────────────────────────────────── */
+/* Редактор не делит окно с проводником, а закрывает его: файлы в
+   разделах читают и правят внимательно, а половина ширины на список
+   только мешает. Проводник возвращается по Esc или кнопке закрытия. */
+.editor-overlay {
+  position: fixed;
+  inset: 0;
+  /* Выше заголовка окна (200), но ниже зон изменения размера (300):
+     тянуть окно мышью можно и из открытого редактора. */
+  z-index: 250;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: scale(0.99);
+  transition:
+    opacity 200ms ease-out,
+    transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    visibility 200ms;
+}
+
+.editor-overlay.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+}
+
+.editor-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  filter: blur(12px);
+  transition: filter 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.editor-overlay.active .editor-card {
+  filter: blur(0);
+}
+
+/* Появление по частям: заголовок, текст, кнопки — с задержкой друг на
+   друга. Анимация перезапускается добавлением класса (см.
+   `restartEditorAnimation`), поэтому повторное открытие файла
+   проигрывает её заново. */
+@keyframes editor-rise {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.editor-overlay.active .editor-head {
+  animation: editor-rise 240ms ease-out both;
+}
+
+.editor-overlay.active .editor-code-wrap {
+  animation: editor-rise 300ms 40ms ease-out both;
+}
+
+.editor-overlay.active .editor-actions {
+  animation: editor-rise 300ms 80ms ease-out both;
+}
+
+.editor-head {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: var(--pad-sm) var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.editor-head-info {
+  display: flex;
+  align-items: baseline;
+  gap: var(--pad-sm);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.editor-name {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.editor-path {
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-state {
+  flex: 0 0 auto;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.editor-state.dirty {
+  color: var(--accent);
+}
+
+.editor-state.error {
+  color: var(--danger);
+}
+
+.editor-close {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.editor-close:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.editor-close:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* Слой подсветки и textarea должны совпадать до пикселя: одинаковые
+   шрифт, межстрочный интервал, отступы и `white-space`. Любое
+   расхождение сдвинет текст относительно каретки. */
+.editor-code,
+.editor-area {
+  margin: 0;
+  /* Слева — место под номера строк. */
+  padding: var(--pad-md) var(--pad-md) var(--pad-md) calc(var(--pad-md) + var(--editor-gutter-width));
+  border: none;
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  letter-spacing: normal;
+  tab-size: 4;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.editor-code-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.editor-code {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  color: var(--text);
+  pointer-events: none;
+  user-select: none;
+}
+
+.editor-area {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background: transparent;
+  /* Текст рисует слой подсветки: сама textarea показывает только
+     каретку и выделение. */
+  color: transparent;
+  caret-color: var(--accent);
+  outline: none;
+  resize: none;
+  user-select: text;
+}
+
+.editor-area::selection {
+  background: rgba(79, 140, 255, 0.3);
+}
+
+/* ─── Поиск по файлу ───────────────────────────────────────────────── */
+.editor-find {
+  flex: 0 0 auto;
+  padding: var(--pad-sm) var(--pad-md);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  animation: editor-rise 180ms ease-out both;
+}
+
+.editor-find-box {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+}
+
+.editor-find-icon {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+}
+
+.editor-find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--pad-xs) var(--pad-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  outline: none;
+  user-select: text;
+}
+
+.editor-find-input:focus {
+  border-color: var(--accent);
+}
+
+.editor-find-count {
+  flex: 0 0 auto;
+  min-width: 72px;
+  text-align: right;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.editor-find-count.none {
+  color: var(--danger);
+}
+
+.editor-find-btn {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.editor-find-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* ─── Номера строк ─────────────────────────────────────────────────── */
+.editor-gutter {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  /* Выше текста: прокрученный влево текст уезжает под колонку, а не
+     наезжает на неё. */
+  z-index: 2;
+  width: var(--editor-gutter-width);
+  overflow: hidden;
+  padding: var(--pad-md) var(--pad-sm) var(--pad-md) var(--pad-md);
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  text-align: right;
+  color: #454545;
+  user-select: none;
+}
+
+/* Позицию активной строки ставит скрипт: высота строки в CSS не
+   выразить единицей, которую гарантированно понимает webview. */
+.editor-gutter-active {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  background: rgba(255, 255, 255, 0.045);
+  border-left: 2px solid var(--accent);
+}
+
+/* Номер на активной строке — вместе с полосой, но и сам по себе: в
+   колонке из серых цифр иначе строка не читается. */
+.gutter-row-active {
+  color: var(--text-secondary);
+}
+
+.editor-active-line {
+  position: absolute;
+  left: var(--editor-gutter-width);
+  right: 0;
+  z-index: 0;
+  top: 0;
+  background: rgba(255, 255, 255, 0.035);
+  pointer-events: none;
+}
+
+.editor-caret {
+  flex: 0 0 auto;
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+/* ─── Подсветка синтаксиса ─────────────────────────────────────────── */
+.tok-comment {
+  color: #5A5A5A;
+  font-style: italic;
+}
+
+.tok-section {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tok-key {
+  color: #8FBEFF;
+}
+
+/* XML: тег заметнее атрибутов, а сущности отличаются от строк. */
+.tok-tag {
+  color: #7AA2F7;
+  font-weight: 600;
+}
+
+.tok-attr {
+  color: #8FBEFF;
+}
+
+.tok-entity {
+  color: #FFC38A;
+}
+
+.tok-op {
+  color: var(--text-secondary);
+}
+
+.tok-value {
+  color: var(--text);
+}
+
+/* json: значения отличаются от ключей только оттенком. */
+.tok-number {
+  color: #FFC38A;
+}
+
+.tok-bool {
+  color: #C6A0F6;
+}
+
+/* Smali: директивы, опкоды, регистры, метки и строки должны читаться
+   в длинном методе без перебора глазами. */
+.tok-keyword {
+  color: #C6A0F6;
+  font-weight: 600;
+}
+
+.tok-string {
+  color: #9ECE6A;
+}
+
+.tok-opcode {
+  color: #7AA2F7;
+}
+
+.tok-register {
+  color: #FF9E64;
+}
+
+.tok-label {
+  color: #E0AF68;
+}
+
+.tok-type {
+  color: #7DCFFF;
+}
+
+/* Совпадения поиска: текущее — заметнее остальных. */
+.find-hit {
+  background: rgba(79, 140, 255, 0.25);
+}
+
+.find-hit-current {
+  background: rgba(79, 140, 255, 0.55);
+  color: #FFFFFF;
+}
+
+.editor-note {
+  flex: 0 0 auto;
+  padding: 0 var(--pad-md);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.editor-note:not(:empty) {
+  padding-top: var(--pad-sm);
+  padding-bottom: var(--pad-sm);
+}
+
+.editor-note.error {
+  color: var(--danger);
+}
+
+.editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--pad-sm);
+  padding: var(--pad-sm) var(--pad-md);
+  border-top: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+/* ─── Apk: разбор dex в smali ─────────────────────────────────────── */
+.explorer-build,
+.explorer-dex {
+  flex: 0 0 auto;
+  padding: var(--pad-sm) var(--pad-md);
+}
+
+/* Путь jar: без него разбор dex невозможен, и это надо сказать прямо,
+   а не ронять кнопку с ошибкой в логе. */
+.apk-tool-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pad-md);
+  padding: var(--pad-sm) var(--pad-md);
+  margin-bottom: var(--pad-sm);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  color: var(--danger);
+  font-size: var(--font-size-sm);
+}
+
+/* Выбор dex-файлов перед загрузкой в редактор: список с чекбоксами,
+   как в остальных модалках, чтобы можно было загрузить только нужные. */
+.dex-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pad-sm);
+  margin-bottom: var(--pad-xs);
+}
+
+.dex-picker-head .field-label {
+  margin-bottom: 0;
+}
+
+.dex-picker-toggle {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.dex-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  margin-bottom: var(--pad-sm);
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.dex-picker-list:empty {
+  display: none;
+}
+
+.dex-picker-row {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: var(--font-size-sm);
+  color: var(--text);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.dex-picker-row:hover {
+  background: var(--surface-2);
+}
+
+.dex-picker-row input {
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.dex-picker-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: "SF Mono", "Fira Code", monospace;
+}
+
+.dex-picker-meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.field-hint {
+  margin-bottom: var(--pad-sm);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.dex-badge {
+  padding: 0 var(--pad-sm);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 229, 160, 0.12);
+  color: var(--success);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+/* ─── Редактор dex внутри apk ─────────────────────────────────────── */
+/* Классы и smali живут в одном окне: слева список классов, справа
+   выбранный класс, а сборка в apk — в шапке. */
+.dex-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: flex;
+  background: var(--bg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 200ms ease-out, visibility 200ms;
+}
+
+.dex-overlay.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.dex-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  filter: blur(12px);
+  transition: filter 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.dex-overlay.active .dex-card {
+  filter: blur(0);
+}
+
+.dex-head {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: var(--pad-sm) var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex: 0 0 auto;
+}
+
+.dex-head-info {
+  display: flex;
+  align-items: baseline;
+  gap: var(--pad-sm);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dex-title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dex-state {
+  flex: 0 0 auto;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.dex-state.dirty {
+  color: var(--accent);
+}
+
+.dex-state.busy {
+  color: var(--success);
+}
+
+.dex-state.error {
+  color: var(--danger);
+}
+
+.dex-class-head .editor-caret {
+  flex: 0 0 auto;
+}
+
+.dex-head .btn {
+  flex: 0 0 auto;
+  padding: var(--pad-xs) var(--pad-md);
+}
+
+.dex-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.dex-tab {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 8px var(--pad-md);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.dex-tab:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.dex-tab.active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  background: var(--bg);
+}
+
+.dex-search-code.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.dex-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 auto;
+}
+
+.dex-tab-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.dex-body {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.dex-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.dex-search-panel {
+  padding: var(--pad-sm);
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.dex-search-row {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-xs);
+}
+
+.dex-filter {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.dex-search-modes {
+  display: flex;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.dex-mode-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 1px);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.dex-mode-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.dex-mode-btn.active:not(:disabled) {
+  color: var(--text);
+  background: rgba(79, 140, 255, 0.18);
+}
+
+.dex-mode-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dex-side-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 29px;
+  padding: 6px var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.dex-class-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.dex-class-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px var(--pad-md);
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.dex-class-row:hover {
+  background-color: var(--surface-2);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.dex-class-row.selected {
+  background-color: rgba(79, 140, 255, 0.14);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.dex-class-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.dex-class-dot.modified {
+  background: var(--accent);
+}
+
+.dex-class-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dex-class-simple,
+.dex-class-pkg,
+.dex-hit-preview {
+  font-family: "SF Mono", "Fira Code", monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dex-class-simple {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.dex-hit-kind {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 9px;
+  line-height: 14px;
+  vertical-align: 1px;
+}
+
+.dex-hit-kind.class {
+  color: var(--success);
+  background: rgba(74, 222, 128, 0.12);
+}
+
+.dex-hit-kind.method {
+  color: var(--accent);
+  background: rgba(79, 140, 255, 0.16);
+}
+
+.dex-class-pkg {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.dex-hit-preview {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.dex-hit-line {
+  flex: 0 0 auto;
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 10px;
+  color: var(--accent);
+}
+
+.dex-class-empty,
+.dex-class-more {
+  padding: var(--pad-md);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+.dex-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.dex-class-head {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-md);
+  min-height: 48px;
+  padding: var(--pad-sm) var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex: 0 0 auto;
+}
+
+.dex-class-head-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dex-class-name,
+.dex-class-path {
+  font-family: "SF Mono", "Fira Code", monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dex-class-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dex-class-path {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.dex-method-jump {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  padding: 5px 26px 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238A8A8A' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+  color: var(--text);
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 11px;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.dex-method-jump option {
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+.dex-method-jump:focus {
+  border-color: var(--accent);
+}
+
+.dex-method-jump:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dex-main .editor-code-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.dex-note {
+  flex: 0 0 auto;
+  max-height: 120px;
+  padding: 6px var(--pad-md);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  white-space: pre-wrap;
+  overflow: auto;
+}
+
+.dex-note:empty {
+  display: none;
+}
+
+.dex-note.error {
+  color: var(--danger);
+}
+
+.dex-note.success {
+  color: var(--success);
+}
+
+.dex-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: var(--pad-xl);
+  background: rgba(0, 0, 0, 0.94);
+  text-align: center;
+}
+
+.dex-spinner {
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: dex-spin 800ms linear infinite;
+}
+
+.dex-loading.error .dex-spinner {
+  display: none;
+}
+
+.dex-loading-title {
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
+
+.dex-loading.error .dex-loading-title {
+  color: var(--danger);
+}
+
+.dex-loading-desc {
+  max-width: 64ch;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  white-space: pre-wrap;
+}
+
+.dex-loading-progress {
+  width: min(340px, 70vw);
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.dex-loading-progress-bar {
+  width: 0%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+  transition: width 160ms linear;
+}
+
+.dex-loading-actions {
+  display: none;
+  gap: var(--pad-sm);
+  justify-content: center;
+}
+
+.dex-loading.error .dex-loading-actions,
+.dex-loading.backgroundable .dex-loading-actions {
+  display: flex;
+}
+
+@keyframes dex-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 760px) {
+  .dex-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(150px, 34%) minmax(0, 1fr);
+  }
+
+  .dex-side {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+/* ─── Пустые вкладки ───────────────────────────────────────────────── */
+
+.view-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--pad-sm);
+  padding: var(--pad-xl) * 2;
+  text-align: center;
+}
+
+.view-empty-title {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+}
+
+.view-empty-desc {
+  font-size: var(--font-size-md);
+  color: var(--text-secondary);
+  max-width: 42ch;
+}
+
+/* ─── Plugins ───────────────────────────────────────────────────────── */
+.plugins-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-md);
+  margin-bottom: var(--pad-md);
+  flex-wrap: wrap;
+}
+
+.plugins-target {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.plugins-target-label {
+  margin-bottom: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.plugins-project-select {
+  width: auto;
+  min-width: 200px;
+  max-width: 320px;
+  padding: var(--pad-sm) 36px var(--pad-sm) var(--pad-md);
+  margin-bottom: 0;
+}
+
+.plugins-target-hint {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.plugins-note {
+  margin-bottom: var(--pad-md);
+  padding: var(--pad-sm) var(--pad-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.plugins-note.error {
+  border-color: rgba(255, 107, 74, 0.45);
+  background: rgba(255, 107, 74, 0.06);
+  color: var(--danger);
+}
+
+.plugins-note.success {
+  border-color: rgba(0, 229, 160, 0.35);
+  background: rgba(0, 229, 160, 0.05);
+  color: var(--success);
+}
+
+.plugins-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: var(--pad-md);
+  align-items: start;
+}
+
+.plugin-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--pad-md);
+  padding: var(--pad-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  transition: border-color var(--transition-fast);
+}
+
+.plugin-card:hover {
+  border-color: rgba(79, 140, 255, 0.4);
+}
+
+.plugin-card.applied {
+  border-color: rgba(0, 229, 160, 0.35);
+}
+
+.plugin-card.applied::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--success);
+}
+
+.plugin-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--pad-md);
+  min-width: 0;
+}
+
+.plugin-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.plugin-card.applied .plugin-icon {
+  color: var(--success);
+}
+
+.plugin-title-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.plugin-name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  flex-wrap: wrap;
+}
+
+.plugin-name {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.plugin-badge {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.plugin-badge.example {
+  color: var(--accent);
+  border-color: rgba(79, 140, 255, 0.35);
+  background: rgba(79, 140, 255, 0.08);
+}
+
+.plugin-badge.applied {
+  color: var(--success);
+  border-color: rgba(0, 229, 160, 0.35);
+  background: rgba(0, 229, 160, 0.08);
+}
+
+.plugin-file {
+  margin-top: 2px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  font-family: "SF Mono", "Fira Code", monospace;
+  overflow-wrap: anywhere;
+}
+
+.plugin-desc {
+  margin: 0;
+  color: var(--text);
+  opacity: 0.82;
+  font-size: var(--font-size-md);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.plugin-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pad-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.plugin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.plugin-chip strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.plugin-meta-sub {
+  gap: var(--pad-md);
+  margin-top: calc(var(--pad-xs) * -1);
+}
+
+.plugin-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pad-sm);
+  flex-wrap: wrap;
+  padding-top: var(--pad-md);
+  border-top: 1px solid var(--border);
+  margin-top: auto;
+}
+
+.plugin-status {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.plugin-status.applied {
+  color: var(--success);
+}
+
+.plugin-status.warn {
+  color: var(--danger);
+}
+
+.plugin-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.plugin-actions .btn {
+  padding: 6px 12px;
+  font-size: var(--font-size-sm);
+}
+
+/* ─── Tools ─────────────────────────────────────────────────────────── */
+.tools-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pad-sm);
+  max-width: 560px;
+}
+
+.tool-group {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.tool-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pad-sm);
+  width: 100%;
+  padding: var(--pad-md);
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.tool-group-toggle:hover {
+  background: var(--surface-2);
+}
+
+.tool-group-toggle:focus-visible,
+.tool-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tool-group-name {
+  min-width: 0;
+}
+
+.tool-group-chevron {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  transition: transform var(--transition-normal), color var(--transition-fast);
+}
+
+.tool-group-toggle[aria-expanded="false"] .tool-group-chevron {
+  transform: rotate(-90deg);
+}
+
+.tool-group-toggle:hover .tool-group-chevron {
+  color: var(--text);
+}
+
+.tool-group-items {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.tool-item {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  width: 100%;
+  padding: var(--pad-sm) var(--pad-md) var(--pad-sm) calc(var(--pad-md) + 8px);
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font);
+  font-size: var(--font-size-md);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.tool-item:last-child {
+  border-bottom: none;
+}
+
+.tool-item::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--border);
+  flex-shrink: 0;
+  transition: background var(--transition-fast);
+}
+
+.tool-item:hover {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.tool-item:hover::before {
+  background: var(--accent);
+}
+
+.tool-item:active {
+  background: var(--border);
+}
+
+/* ─── Empty State ───────────────────────────────────────────────────── */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--pad-xl) * 2;
+  text-align: center;
+}
+
+.empty-state-icon {
+  width: 48px;
+  height: 48px;
+  color: var(--text-secondary);
+  opacity: 0.5;
+  margin-bottom: var(--pad-md);
+}
+
+.empty-state-title {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  margin-bottom: var(--pad-xs);
+}
+
+.empty-state-desc {
+  font-size: var(--font-size-md);
+  color: var(--text-secondary);
+}
+
+/* ─── Scrollbar ─────────────────────────────────────────────────────── */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
+}
+
+/* ─── Переход между папками ─────────────────────────────────────────── */
+/* Список при открытии папки въезжает в сторону вложенности: вперёд —
+   справа, назад — слева, а обновление того же уровня просто всплывает. */
+@keyframes list-enter-forward {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes list-enter-back {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes list-enter-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.list-enter-forward {
+  animation: list-enter-forward 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.list-enter-back {
+  animation: list-enter-back 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.list-enter-fade {
+  animation: list-enter-fade 180ms ease-out both;
+}
+
+/* ─── Responsive ────────────────────────────────────────────────────── */
+@media (max-width: 768px) {
+  .sidebar {
+    width: 60px;
+    padding: var(--pad-md);
+  }
+
+  .logo-text,
+  .nav-tab span,
+  .storage-info {
+    display: none;
+  }
+
+  .nav-tab {
+    justify-content: center;
+    padding: var(--pad-sm);
+  }
+
+  .projects-grid,
+  .plugins-list {
+    grid-template-columns: 1fr;
+  }
+
+  .view-header {
+    flex-wrap: wrap;
+    gap: var(--pad-sm);
+  }
+
+  .view-header-actions {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view,
+  .modal-overlay,
+  .modal-overlay::before,
+  .modal,
+  .modal-overlay.active .modal,
+  .editor-overlay,
+  .dex-overlay,
+  .resources-overlay,
+  .selinux-overlay,
+  .editor-card,
+  .dex-card,
+  .resources-card,
+  .selinux-card {
+    transition: none;
+  }
+
+  .dex-spinner,
+  .editor-overlay.active .editor-head,
+  .editor-overlay.active .editor-code-wrap,
+  .editor-overlay.active .editor-actions {
+    animation: none;
+  }
+
+  .dex-loading-progress-bar,
+  .resources-progress-bar {
+    transition: none;
+  }
+
+  .nav-tab.active span,
+  .tree-row-enter,
+  .list-enter-forward,
+  .list-enter-back,
+  .list-enter-fade {
+    animation: none;
+  }
+
+  .explorer-row-type {
+    display: none;
+  }
+
+  .explorer-list-head {
+    grid-template-columns: minmax(0, 1fr) 62px;
+  }
+
+  .explorer-row-size {
+    min-width: 62px;
+  }
+
+  .explorer-row {
+    padding-inline: var(--pad-sm);
+  }
+
+  .explorer-row-open {
+    display: none;
+  }
+
+  .explorer-row:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .image-item,
+  .image-item-icon,
+  .partition-item,
+  .tree-row,
+  .tree-twisty,
+  .tree-twisty-icon,
+  .tree-name,
+  .explorer-row,
+  .explorer-row-icon,
+  .explorer-row-open,
+  .resources-row,
+  .folder-picker-row,
+  .folder-picker-row svg,
+  .dex-tab,
+  .dex-mode-btn,
+  .dex-class-row,
+  .crumb,
+  .tool-group-chevron,
+  .tool-item,
+  .tool-item::before {
+    transition: none;
+  }
+}
+
+/* ─── SELinux Checker ────────────────────────────────────────────────── */
+
+#modal-selinux-settings,
+#modal-selinux-fix,
+#modal-selinux-applied {
+  z-index: 260;
+}
+
+#modal-folder-picker {
+  z-index: 270;
+}
+
+.selinux-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: flex;
+  background: var(--bg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 200ms ease-out, visibility 200ms;
+}
+
+.selinux-overlay.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.selinux-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding-top: var(--titlebar-height);
+  filter: blur(12px);
+  transition: filter 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.selinux-overlay.active .selinux-card {
+  filter: blur(0);
+}
+
+.selinux-head {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: var(--pad-sm) var(--pad-md);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex: 0 0 auto;
+}
+
+.selinux-head-info {
+  display: flex;
+  align-items: baseline;
+  gap: var(--pad-sm);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.selinux-title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.selinux-head-btn {
+  flex: 0 0 auto;
+  padding: var(--pad-xs) var(--pad-md);
+}
+
+.selinux-body {
+  display: grid;
+  grid-template-columns: minmax(220px, 290px) minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.selinux-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pad-sm);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--pad-md);
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.selinux-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pad-sm);
+}
+
+.selinux-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.selinux-mini-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.selinux-partitions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.selinux-partition {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--transition-fast);
+}
+
+.selinux-partition:hover {
+  background: var(--surface-2);
+}
+
+.selinux-partition input {
+  accent-color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.selinux-partition input:disabled {
+  cursor: default;
+}
+
+.selinux-partition-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selinux-partition-tag {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-family: var(--font);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.selinux-partitions-empty {
+  padding: var(--pad-sm);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.selinux-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pad-sm);
+  margin-top: auto;
+  padding-top: var(--pad-md);
+  border-top: 1px solid var(--border);
+}
+
+.selinux-actions .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.selinux-actions .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.selinux-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.selinux-progress-bar {
+  width: 0%;
+  height: 100%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+  transition: width 200ms ease-out;
+}
+
+.selinux-progress-label {
+  min-height: 16px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.selinux-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pad-sm);
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--pad-md) var(--pad-lg);
+}
+
+.selinux-status {
+  flex: 0 0 auto;
+  padding: var(--pad-sm) var(--pad-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.selinux-status.ok {
+  color: var(--success);
+  border-color: rgba(0, 229, 160, 0.35);
+}
+
+.selinux-status.error {
+  color: var(--danger);
+  border-color: rgba(255, 107, 74, 0.35);
+}
+
+.selinux-status.warn {
+  color: #F5C451;
+  border-color: rgba(245, 196, 81, 0.35);
+}
+
+.selinux-status.busy {
+  color: var(--accent);
+  border-color: rgba(79, 140, 255, 0.35);
+}
+
+.selinux-status.info {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.selinux-result-meta {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.selinux-result-meta:empty {
+  display: none;
+}
+
+.selinux-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--pad-sm) var(--pad-md);
+  border-left: 2px solid var(--border);
+  background: var(--surface);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.selinux-table-wrap {
+  flex: 1 1 auto;
+  min-height: 140px;
+  max-height: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: auto;
+}
+
+.selinux-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.selinux-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.selinux-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.selinux-table tr:last-child td {
+  border-bottom: none;
+}
+
+.selinux-cell-code {
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.selinux-row-error .selinux-cell-code {
+  color: var(--danger);
+}
+
+.selinux-row-warning .selinux-cell-code {
+  color: #F5C451;
+}
+
+.selinux-cell-loc {
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  word-break: break-all;
+  min-width: 140px;
+}
+
+.selinux-cell-msg {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+.selinux-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.selinux-cell-fix {
+  white-space: nowrap;
+}
+
+.selinux-fixable-yes {
+  color: var(--success);
+}
+
+.selinux-fixable-no {
+  color: var(--text-secondary);
+}
+
+.selinux-log-details {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.selinux-log-details summary {
+  padding: 8px 12px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  user-select: none;
+}
+
+.selinux-log-details summary:hover {
+  color: var(--text);
+}
+
+.selinux-log {
+  max-height: 260px;
+  margin: 0;
+  padding: 12px;
+  border-top: 1px solid var(--border);
+  overflow: auto;
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.selinux-settings-modal {
+  width: min(540px, 92vw);
+}
+
+.selinux-settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.selinux-settings-body .field-label {
+  margin-top: var(--pad-sm);
+}
+
+.selinux-tools-row {
+  display: flex;
+  gap: var(--pad-sm);
+  align-items: center;
+}
+
+.selinux-tools-row .modal-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.selinux-settings-note {
+  min-height: 18px;
+  margin-top: var(--pad-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.selinux-settings-note.error {
+  color: var(--danger);
+}
+
+.selinux-fix-modal {
+  width: min(860px, 94vw);
+}
+
+.selinux-fix-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pad-sm);
+  min-height: 0;
+}
+
+.selinux-fix-list {
+  flex: 0 0 auto;
+  max-height: 170px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.selinux-fix-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.selinux-fix-item:last-child {
+  border-bottom: none;
+}
+
+.selinux-fix-item:hover {
+  background: var(--surface);
+}
+
+.selinux-fix-item.selected {
+  background: var(--surface);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.selinux-fix-item-path {
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  word-break: break-all;
+}
+
+.selinux-fix-item-action {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.selinux-diff {
+  flex: 1 1 auto;
+  min-height: 170px;
+  max-height: 42vh;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.selinux-diff-add {
+  color: var(--success);
+}
+
+.selinux-diff-del {
+  color: var(--danger);
+}
+
+.selinux-diff-hunk {
+  color: var(--accent);
+}
+
+.selinux-diff-head {
+  color: var(--text-secondary);
+}
+
+.selinux-fix-status {
+  min-height: 18px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.selinux-fix-status.error {
+  color: var(--danger);
+}
+
+.selinux-applied-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  margin-bottom: var(--pad-md);
+}
+
+.selinux-applied-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.selinux-applied-item:last-child {
+  border-bottom: none;
+}
+
+.selinux-applied-path {
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  word-break: break-all;
+}
+
+.selinux-applied-action {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.selinux-backup-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: var(--pad-sm);
+  border-top: 1px solid var(--border);
+}
+
+.selinux-backup-path {
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: var(--font-size-sm);
+  font-weight: 400;
+  color: var(--text);
+  word-break: break-all;
+  user-select: text;
+}
+
+.selinux-applied-status {
+  margin-top: var(--pad-md);
+  padding: var(--pad-sm) var(--pad-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.selinux-applied-status.ok {
+  color: var(--success);
+  border-color: rgba(0, 229, 160, 0.35);
+}
+
+.selinux-applied-status.error {
+  color: var(--danger);
+  border-color: rgba(255, 107, 74, 0.35);
+}
+
+.selinux-applied-status.warn {
+  color: #F5C451;
+  border-color: rgba(245, 196, 81, 0.35);
+}
+
+@media (max-width: 760px) {
+  .selinux-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .selinux-side {
+    max-height: 42vh;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .selinux-actions {
+    margin-top: var(--pad-sm);
+  }
+}
+
+/* ─── Task list (bottom-right dock) ─────────────────────────────────── */
+
+.task-dock {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 180;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.task-dock-window {
+  position: relative;
+  pointer-events: none;
+}
+
+/* Блюр идёт только по периметру окна задач: слой чуть больше панели и
+   лежит под ней, поэтому размывает фон вокруг рамки, а не весь экран. */
+.task-dock-halo {
+  position: absolute;
+  inset: -12px;
+  z-index: -1;
+  border-radius: 22px;
+  background: rgba(0, 0, 0, 0.2);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease-out;
+}
+
+.task-dock:hover .task-dock-halo,
+.task-dock.open .task-dock-halo {
+  opacity: 1;
+}
+
+.task-dock-panel {
+  width: min(340px, calc(100vw - 32px));
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(10px) scale(0.97);
+  transform-origin: bottom right;
+  filter: blur(8px);
+  transition:
+    max-height 280ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 180ms ease-out,
+    transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 220ms ease-out,
+    visibility 0s linear 280ms;
+}
+
+.task-dock:hover .task-dock-panel,
+.task-dock.open .task-dock-panel {
+  max-height: var(--task-dock-height, 360px);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+  filter: blur(0);
+  transition-delay: 0s;
+}
+
+/* Отступ между панелью и вкладкой остаётся внутри области наведения,
+   чтобы курсор не терял раскрытый список при переходе через зазор. */
+.task-dock-clip {
+  padding-bottom: 8px;
+}
+
+.task-dock-inner {
+  display: flex;
+  flex-direction: column;
+  max-height: 328px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: rgba(13, 13, 13, 0.94);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.task-dock-head {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  flex: 0 0 auto;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(18, 18, 18, 0.6);
+}
+
+.task-dock-title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.task-dock-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.task-dock-clear {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.task-dock-clear:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.task-dock-clear:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.task-dock-list {
+  max-height: 286px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+
+.task-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.task-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px;
+  border-radius: 8px;
+}
+
+.task-item:hover {
+  background: var(--surface);
+}
+
+.task-item-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  color: var(--text-secondary);
+}
+
+.task-item.running .task-item-icon {
+  color: var(--accent);
+}
+
+.task-item.done .task-item-icon {
+  color: var(--success);
+}
+
+.task-item.error .task-item-icon {
+  color: var(--danger);
+}
+
+.task-item.cancelled .task-item-icon {
+  color: var(--text-secondary);
+}
+
+.task-spinner {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(79, 140, 255, 0.25);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: task-spin 750ms linear infinite;
+}
+
+@keyframes task-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.task-item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.task-item-top {
+  display: flex;
+  align-items: baseline;
+  gap: var(--pad-sm);
+  min-width: 0;
+}
+
+.task-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  color: var(--text);
+}
+
+.task-item-action {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 1px 8px;
+  border: 1px solid rgba(79, 140, 255, 0.35);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--font);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.7;
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.task-item-action:hover {
+  background: rgba(79, 140, 255, 0.14);
+  border-color: rgba(79, 140, 255, 0.6);
+  color: var(--text);
+}
+
+.task-item-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.task-item-action.task-item-cancel {
+  border-color: rgba(239, 68, 68, 0.35);
+  color: var(--danger);
+}
+
+.task-item-action.task-item-cancel:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.6);
+  color: var(--text);
+}
+
+.task-item-action.task-item-cancel:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.task-item-time {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.task-item-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.task-item.error .task-item-detail {
+  display: -webkit-box;
+  max-height: 4.5em;
+  margin-top: 2px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--danger);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.task-item-progress {
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.task-item-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 160ms linear;
+}
+
+.task-dock-tab {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pad-sm);
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(13, 13, 13, 0.92);
+  color: var(--text-secondary);
+  font-family: var(--font);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.task-dock:hover .task-dock-tab,
+.task-dock.open .task-dock-tab {
+  color: var(--text);
+  border-color: rgba(79, 140, 255, 0.45);
+  background: var(--surface-2);
+}
+
+.task-dock-tab:active {
+  transform: scale(0.97);
+}
+
+.task-dock-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.task-dock-icon {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.task-dock.has-active .task-dock-icon {
+  animation: task-icon-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes task-icon-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.task-dock-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--border);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-dock.has-active .task-dock-badge {
+  background: var(--accent);
+  color: #000;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editor-overlay,
+  .dex-overlay,
+  .resources-overlay,
+  .selinux-overlay,
+  .editor-card,
+  .dex-card,
+  .resources-card,
+  .selinux-card,
+  .task-dock-halo,
+  .task-dock-panel,
+  .task-dock-tab,
+  .task-item-progress-bar,
+  .pack-compress-level-head,
+  .pack-slider-scale,
+  .pack-slider::-webkit-slider-thumb {
+    transition: none;
+  }
+
+  .task-spinner,
+  .task-dock.has-active .task-dock-icon {
+    animation: none;
+  }
+}

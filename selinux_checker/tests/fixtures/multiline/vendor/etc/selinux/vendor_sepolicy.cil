@@ -1,0 +1,7 @@
+(allow vendor_t system_t (file (read)))
+(allow vendor_t self (file (read)))
+(allow vendor_t system_t
+  (file (read))
+)
+(allow vendor_t missing_t
+  (file (read)))

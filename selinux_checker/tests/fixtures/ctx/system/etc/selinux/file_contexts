@@ -1,0 +1,7 @@
+# platform
+/system/bin/foo    u:object_r:system_t:s0
+/system/data(/.*)? u:object_r:system_data_file:s0
+# vendor
+/vendor/bin/bar    u:object_r:vendor_t:s0
+/vendor/file       u:object_r:vendor_file:s0
+/system/bin/bad u:object_r:missing_t:s0

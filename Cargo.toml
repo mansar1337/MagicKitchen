@@ -1,0 +1,44 @@
+[package]
+name = "magickitchen"
+version = "0.1.0"
+edition = "2021"
+description = "Android .img kitchen — unpack/pack/modify system images"
+license = "MIT"
+
+[[bin]]
+name = "magickitchen"
+path = "src/main.rs"
+
+[lib]
+name = "magickitchen"
+path = "src/lib.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive", "cargo"] }
+binrw = "0.15"
+flate2 = "1.0"
+lz4 = "1.24"
+zstd = "0.13"
+crc32fast = "1.4"
+indicatif = "0.17"
+rayon = "1.10"
+anyhow = "1.0"
+thiserror = "1.0"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+walkdir = "2.5"
+tempfile = "3.10"
+
+[dev-dependencies]
+assert_cmd = "2.0"
+predicates = "3.1"
+criterion = "0.5"
+
+
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3

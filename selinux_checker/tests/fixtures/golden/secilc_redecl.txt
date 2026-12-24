@@ -1,0 +1,5 @@
+Re-declaration of class file
+Previous declaration of class at vendor/etc/selinux/vendor_sepolicy.cil:3
+Bad class declaration at vendor/etc/selinux/vendor_sepolicy.cil:3
+Failed to build AST
+Failed to compile cildb: -1

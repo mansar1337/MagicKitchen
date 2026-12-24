@@ -1,0 +1,3 @@
+user=system seinfo=platform domain=system_t
+user=system domain=vendor_t
+user=system seinfo=platform domain=missing_t

@@ -1,0 +1,15 @@
+{
+  "tools": [
+    {
+      "name": "APKEditor",
+      "repository": "https://github.com/REAndroid/APKEditor",
+      "version": "V1.4.9",
+      "url": "https://github.com/REAndroid/APKEditor/releases/download/V1.4.9/APKEditor-1.4.9.jar",
+      "path": "tools/APKEditor.jar",
+      "sha256": "a9cd40df818845456be6d696de6110c89edf4b0a0580cb83438ed6b25a366e67",
+      "license": "GPL-3.0",
+      "bundled": true,
+      "requiredFor": ["apk", "dex", "resources"]
+    }
+  ]
+}

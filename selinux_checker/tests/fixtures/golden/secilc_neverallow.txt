@@ -1,0 +1,14 @@
+neverallow check failed at vendor/etc/selinux/vendor_sepolicy.cil:3
+  (neverallow system_t vendor_t (file (write)))
+    <root>
+    allow at system/etc/selinux/plat_sepolicy.cil:41
+      (allow system_t fs_type (file (read write open)))
+    <root>
+    allow at system/etc/selinux/plat_sepolicy.cil:44
+      (allow system_t file_type (file (read write open)))
+    <root>
+    allow at system/etc/selinux/plat_sepolicy.cil:51
+      (allow system_t vendor_t (file (write)))
+
+Failed to generate binary
+Failed to build policydb
