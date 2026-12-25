@@ -185,8 +185,21 @@
 
         <div class="images-list images-list-sections hidden" id="sections-list-wrap">
           <div class="section-header">
-            <span>Unpacked sections</span>
-            <span class="partition-count" id="section-count">0</span>
+            <div class="section-header-title">
+              <span>Unpacked sections</span>
+              <span class="partition-count" id="section-count">0</span>
+            </div>
+            <div class="images-selection-tools" id="sections-selection-tools">
+              <span class="images-selection-count hidden" id="sections-selection-count"></span>
+              <button class="btn btn-ghost" id="btn-select-all-sections" type="button">Select all</button>
+              <button class="btn btn-accent" id="btn-pack-selected-sections" type="button" disabled>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                <span id="pack-selected-sections-label">Pack selected</span>
+              </button>
+            </div>
           </div>
           <div class="images-list" id="sections-list">
             <!-- Unpacked sections will be rendered here -->
@@ -397,9 +410,9 @@
     <!-- ─── Modal: Pack Section ───────────────────────────────────────── -->
     <div class="modal-overlay" id="modal-pack">
       <div class="modal">
-        <h2 class="modal-title">Pack section</h2>
+        <h2 class="modal-title" id="pack-modal-title">Pack section</h2>
         <div class="modal-body">
-          <div class="modal-image-info">
+          <div class="modal-image-info" id="pack-single-info">
             <div class="info-row">
               <span class="info-label">Section</span>
               <span class="info-value" id="pack-section-name"></span>
@@ -410,42 +423,89 @@
             </div>
           </div>
 
-          <label class="field-label" for="pack-output">Output image</label>
-          <input type="text" class="modal-input" id="pack-output" spellcheck="false" />
+          <div class="pack-batch hidden" id="pack-batch-wrap">
+            <span class="field-label">Sections</span>
+            <div class="pack-batch-list" id="pack-batch-list"></div>
+            <p class="field-hint">Each section is saved as <span class="mono">&lt;section&gt;.img</span> next to its folder.</p>
+          </div>
 
-          <label class="field-label" for="pack-format">Format</label>
-          <select class="modal-input" id="pack-format">
-            <option value="ext4">ext4</option>
-            <option value="sparse">Android sparse (ext4)</option>
-            <option value="erofs">EROFS</option>
-          </select>
+          <div id="pack-output-field">
+            <label class="field-label" for="pack-output">Output image</label>
+            <input type="text" class="modal-input" id="pack-output" spellcheck="false" />
+          </div>
 
-          <label class="checkbox-row">
-            <input type="checkbox" id="pack-use-fs-config" checked />
-            <span>Restore owners, permissions and SELinux labels from config/</span>
-          </label>
-          <label class="checkbox-row" id="pack-compress-row">
-            <input type="checkbox" id="pack-compress" checked />
-            <span>Compress data (EROFS only)</span>
-          </label>
+          <span class="field-label" id="pack-format-label">Format</span>
+          <div class="custom-select" id="pack-format" data-value="ext4">
+            <button
+              class="modal-input custom-select-trigger"
+              id="pack-format-trigger"
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              aria-labelledby="pack-format-label pack-format-value"
+            >
+              <span class="custom-select-value" id="pack-format-value">ext4</span>
+              <svg class="custom-select-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="custom-select-menu" id="pack-format-menu" role="listbox" aria-labelledby="pack-format-label">
+              <button class="custom-select-option selected" type="button" role="option" aria-selected="true" data-value="ext4">
+                <span class="custom-select-option-copy">
+                  <span class="custom-select-option-title">ext4</span>
+                  <span class="custom-select-option-desc">Plain ext4 filesystem image</span>
+                </span>
+                <svg class="custom-select-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+              </button>
+              <button class="custom-select-option" type="button" role="option" aria-selected="false" data-value="sparse">
+                <span class="custom-select-option-copy">
+                  <span class="custom-select-option-title">Android sparse (ext4)</span>
+                  <span class="custom-select-option-desc">Sparse ext4 image for flashing</span>
+                </span>
+                <svg class="custom-select-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+              </button>
+              <button class="custom-select-option" type="button" role="option" aria-selected="false" data-value="erofs">
+                <span class="custom-select-option-copy">
+                  <span class="custom-select-option-title">EROFS</span>
+                  <span class="custom-select-option-desc">Compressed read-only filesystem · lz4hc</span>
+                </span>
+                <svg class="custom-select-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
           <div class="pack-compress-level hidden" id="pack-compress-level-row">
             <div class="pack-compress-level-head">
-              <label class="field-label" for="pack-compress-level">Compression level</label>
+              <label class="field-label" for="pack-compress-level">EROFS compression level (lz4hc)</label>
               <span class="pack-compress-level-value" id="pack-compress-level-value">9</span>
             </div>
-            <input
-              type="range"
-              class="pack-slider"
-              id="pack-compress-level"
-              min="0"
-              max="12"
-              step="1"
-              value="9"
-              aria-label="EROFS compression level"
-            />
+            <div class="pack-slider-control" id="pack-slider-control">
+              <input
+                type="range"
+                class="pack-slider"
+                id="pack-compress-level"
+                min="0"
+                max="12"
+                step="1"
+                value="9"
+                aria-label="EROFS compression level"
+              />
+              <div class="pack-slider-rail" aria-hidden="true">
+                <div class="pack-slider-track">
+                  <div class="pack-slider-fill"></div>
+                </div>
+                <div class="pack-slider-thumb"></div>
+              </div>
+            </div>
             <div class="pack-slider-scale" aria-hidden="true">
               <span>0</span>
-              <span class="pack-slider-hint">Higher — smaller image, slower pack</span>
+              <span class="pack-slider-hint">Always compressed · higher is smaller, slower</span>
               <span>12</span>
             </div>
           </div>
@@ -458,7 +518,7 @@
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            <span>Pack</span>
+            <span id="pack-confirm-label">Pack</span>
           </button>
         </div>
       </div>
@@ -718,15 +778,72 @@
       </div>
     </div>
 
-    <!-- ─── Folder picker: вместо белого системного диалога ─────────── -->
-    <div class="modal-overlay" id="modal-folder-picker">
-      <div class="modal modal-wide folder-picker-modal">
-        <h2 class="modal-title" id="folder-picker-title">Choose folder</h2>
-        <div class="folder-picker-path" id="folder-picker-path"></div>
-        <div class="folder-picker-list" id="folder-picker-list"></div>
+    <!-- ─── Собственное окно выбора файлов и папок ──────────────────── -->
+    <div class="modal-overlay" id="modal-picker">
+      <div class="modal picker-modal" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+        <header class="picker-head">
+          <span class="picker-head-icon" id="picker-head-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
+            </svg>
+          </span>
+          <div class="picker-head-copy">
+            <h2 class="modal-title" id="picker-title">Choose file</h2>
+            <p class="picker-subtitle" id="picker-subtitle"></p>
+          </div>
+          <button class="picker-close" id="btn-picker-close" type="button" aria-label="Close">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </header>
+        <div class="picker-body">
+          <aside class="picker-sidebar" aria-label="Places">
+            <span class="picker-sidebar-label">Places</span>
+            <div class="picker-places" id="picker-places"></div>
+          </aside>
+          <div class="picker-main">
+            <div class="picker-nav">
+              <button class="picker-nav-btn" id="btn-picker-up" type="button" title="Up one folder" aria-label="Up one folder" disabled>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <line x1="12" y1="19" x2="12" y2="5"/>
+                  <polyline points="5 12 12 5 19 12"/>
+                </svg>
+              </button>
+              <nav class="picker-crumbs" id="picker-crumbs" aria-label="Current path"></nav>
+            </div>
+            <div class="picker-tools">
+              <label class="picker-search">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input type="search" id="picker-search" placeholder="Search this folder" spellcheck="false" autocomplete="off" />
+              </label>
+              <span class="picker-filter hidden" id="picker-filter"></span>
+            </div>
+            <div class="picker-list" id="picker-list" role="listbox" aria-label="Files and folders"></div>
+            <div class="picker-footer">
+              <span class="picker-selection" id="picker-selection"></span>
+              <div class="picker-actions">
+                <button class="btn btn-ghost" id="btn-picker-cancel" type="button">Cancel</button>
+                <button class="btn btn-accent" id="btn-picker-confirm" type="button" disabled>Choose file</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Собственное окно сообщения / подтверждения ─────────────── -->
+    <div class="modal-overlay" id="modal-message">
+      <div class="modal message-modal" role="alertdialog" aria-modal="true" aria-labelledby="message-title">
+        <h2 class="modal-title" id="message-title">Notice</h2>
+        <div class="message-body" id="message-body"></div>
         <div class="modal-actions">
-          <button class="btn btn-ghost" id="btn-cancel-folder-picker" type="button">Cancel</button>
-          <button class="btn btn-accent" id="btn-confirm-folder-picker" type="button">Choose this folder</button>
+          <button class="btn btn-ghost" id="btn-message-cancel" type="button">Cancel</button>
+          <button class="btn btn-accent" id="btn-message-confirm" type="button">OK</button>
         </div>
       </div>
     </div>
@@ -744,6 +861,10 @@
               <span class="partition-count" id="partition-count">Partitions</span>
               <button class="btn btn-ghost" type="button" id="btn-select-all-partitions">Select all</button>
             </div>
+            <label class="checkbox-row payload-delete-row hidden" id="payload-delete-row">
+              <input type="checkbox" id="payload-delete-after-unpack" />
+              <span>Delete payload.bin after unpack</span>
+            </label>
             <input
               type="search"
               class="search-input"
@@ -940,6 +1061,101 @@
             <button class="btn btn-ghost hidden" id="dex-loading-background" type="button">Run in background</button>
             <button class="btn btn-ghost hidden" id="dex-loading-close" type="button">Close</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Explorer: контекстное меню файла ────────────────────────── -->
+    <div class="context-menu hidden" id="explorer-context-menu" role="menu" aria-label="File actions">
+      <button class="context-menu-item" id="explorer-context-hex" type="button" role="menuitem">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"/>
+          <path d="M7 9h2M11 9h2M15 9h2M7 15h2M11 15h2M15 15h2"/>
+        </svg>
+        <span>Open in HEX editor</span>
+      </button>
+    </div>
+
+    <!-- ─── HEX editor: побайтовая правка файла ─────────────────────── -->
+    <div class="editor-overlay hex-overlay" id="hex-overlay">
+      <div class="editor-card hex-card">
+        <div class="editor-head">
+          <div class="editor-head-info">
+            <span class="editor-name" id="hex-name"></span>
+            <span class="editor-path" id="hex-path"></span>
+          </div>
+          <span class="editor-caret" id="hex-caret">0x00000000</span>
+          <span class="editor-state" id="hex-state">Saved</span>
+          <button class="editor-close" id="hex-close" type="button" aria-label="Close hex editor" title="Close (Esc)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="5" y1="5" x2="19" y2="19"/>
+              <line x1="19" y1="5" x2="5" y2="19"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="hex-toolbar">
+          <label class="hex-field" for="hex-goto">
+            <span>Offset</span>
+            <input
+              class="hex-input hex-goto-input"
+              id="hex-goto"
+              type="text"
+              placeholder="0x0000"
+              spellcheck="false"
+              autocomplete="off"
+            />
+          </label>
+          <label class="hex-field hex-field-search" for="hex-search-input">
+            <span>Find</span>
+            <select class="hex-select" id="hex-search-mode" title="Search mode">
+              <option value="hex">Hex</option>
+              <option value="text">Text</option>
+            </select>
+            <input
+              class="hex-input hex-search-input"
+              id="hex-search-input"
+              type="text"
+              placeholder="DE AD BE EF"
+              spellcheck="false"
+              autocomplete="off"
+            />
+          </label>
+          <span class="hex-search-count" id="hex-search-count"></span>
+          <span class="hex-toolbar-hint">Enter next · Shift+Enter previous</span>
+        </div>
+
+        <div class="hex-viewport-wrap">
+          <div class="hex-viewport" id="hex-viewport" tabindex="0" role="application" aria-label="Hex editor">
+            <div class="hex-columns" id="hex-columns" aria-hidden="true">
+              <span class="hex-main">
+                <span class="hex-offset-head">Offset</span>
+                <span class="hex-bytes-head">
+                  <span class="hex-group">
+                    <span>00</span><span>01</span><span>02</span><span>03</span>
+                    <span>04</span><span>05</span><span>06</span><span>07</span>
+                  </span>
+                  <span class="hex-group">
+                    <span>08</span><span>09</span><span>0A</span><span>0B</span>
+                    <span>0C</span><span>0D</span><span>0E</span><span>0F</span>
+                  </span>
+                </span>
+              </span>
+              <span class="hex-ascii-head">ASCII</span>
+            </div>
+            <div class="hex-spacer" id="hex-spacer">
+              <div class="hex-rows" id="hex-rows"></div>
+            </div>
+          </div>
+          <div class="hex-empty hidden" id="hex-empty">No bytes to edit</div>
+        </div>
+
+        <div class="editor-note" id="hex-note"></div>
+        <div class="editor-actions hex-actions">
+          <span class="hex-hint">Click a byte, type hex digits or ASCII · Ctrl+Z undo · Ctrl+S save</span>
+          <button class="btn btn-ghost" id="hex-revert" type="button">Revert</button>
+          <button class="btn btn-ghost" id="hex-open" type="button">Open externally</button>
+          <button class="btn btn-accent" id="hex-save" type="button">Save</button>
         </div>
       </div>
     </div>

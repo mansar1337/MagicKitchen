@@ -9,13 +9,18 @@
 //! (`odm/bin/...`), так и относительно раздела (`bin/...`): префикс
 //! раздела снимается при слиянии. Дополнительно можно положить
 //! `plugin.json` с полями `id`, `name`, `description`, `version`,
-//! `author`.
+//! `author` и `delete`: массив путей вида `<раздел>/<путь>`, которые
+//! переносятся в резервную копию при применении и возвращаются при
+//! снятии плагина, а их записи вычищаются из sidecar.
 //!
 //! Библиотека лежит в `<кухня>/plugins` (`*.zip` + `plugins.json`),
-//! примеры поставляются ресурсами приложения и подсеваются при первом
-//! запуске. Применение к проекту хранит резервные копии перезаписанных
-//! файлов и исходных sidecar в `<проект>/config/.plugins/`, поэтому
-//! плагин можно снять и вернуть проект к состоянию до установки.
+//! встроенные плагины поставляются самостоятельными zip-архивами в
+//! ресурсах приложения и подсеваются при первом запуске. Каждый
+//! встроенный архив описывает себя через `plugin.json`, поэтому для
+//! добавления плагина не нужно менять код или общий реестр. Применение
+//! к проекту хранит резервные копии перезаписанных и удалённых путей, а
+//! также исходных sidecar в `<проект>/config/.plugins/`, поэтому плагин
+//! можно снять и вернуть проект к состоянию до установки.
 
 use crate::error::{MagicError, Result};
 use crate::fs::fscontext::{self, FsEntry};
@@ -57,6 +62,7 @@ pub struct PluginInfo {
     pub bundled: bool,
     pub sections: Vec<String>,
     pub file_count: usize,
+    pub delete_count: usize,
     pub total_bytes: u64,
     pub fs_config_entries: usize,
     pub file_context_entries: usize,
@@ -72,6 +78,8 @@ pub struct PluginApplyResult {
     pub sections: Vec<String>,
     pub files_added: usize,
     pub files_replaced: usize,
+    pub paths_deleted: usize,
+    pub paths_missing: usize,
     pub fs_config_entries: usize,
     pub file_context_entries: usize,
 }
@@ -83,6 +91,7 @@ pub struct PluginUnapplyResult {
     pub name: String,
     pub files_removed: usize,
     pub files_restored: usize,
+    pub paths_restored: usize,
 }
 
 // ─── Библиотека плагинов ─────────────────────────────────────────────
@@ -129,6 +138,8 @@ struct ZipManifest {
     version: String,
     #[serde(default)]
     author: String,
+    #[serde(default, alias = "deletes")]
+    delete: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,10 +159,17 @@ struct PluginFile {
     unix_mode: Option<u32>,
 }
 
+#[derive(Debug, Clone)]
+struct PluginDelete {
+    section: String,
+    rel_path: String,
+}
+
 #[derive(Debug, Default)]
 struct ParsedPlugin {
     sections: BTreeSet<String>,
     files: Vec<PluginFile>,
+    deletes: Vec<PluginDelete>,
     fs_config: BTreeMap<String, BTreeMap<String, PluginFsEntry>>,
     file_contexts: BTreeMap<String, BTreeMap<String, String>>,
     file_count: usize,
@@ -191,6 +209,16 @@ struct InstalledFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+struct InstalledDelete {
+    section: String,
+    path: String,
+    /// Куда перенесён удалённый путь в `.plugins/backups`; `None` — пути
+    /// не было в проекте на момент применения.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backup: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct InstalledPlugin {
     id: String,
     #[serde(default)]
@@ -203,6 +231,8 @@ struct InstalledPlugin {
     sections: Vec<String>,
     #[serde(default)]
     files: Vec<InstalledFile>,
+    #[serde(default)]
+    deletes: Vec<InstalledDelete>,
     #[serde(default)]
     metadata: InstallMetadata,
 }
@@ -270,12 +300,7 @@ pub(crate) fn import_plugin_in(kitchen: &Path, source: &Path) -> Result<PluginIn
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "plugin".to_string());
-    let manifest = parsed.manifest.as_ref();
-    let raw_id = manifest
-        .map(|m| m.id.trim())
-        .filter(|id| !id.is_empty())
-        .unwrap_or(&stem);
-    let base_id = make_plugin_id(raw_id);
+    let (base_id, name, description, version, author) = manifest_metadata(&parsed, &stem);
 
     let (id, file) = unique_library_name(&dir, &registry, &base_id)?;
     let dest = dir.join(&file);
@@ -284,27 +309,12 @@ pub(crate) fn import_plugin_in(kitchen: &Path, source: &Path) -> Result<PluginIn
         return Err(err);
     }
 
-    let name = manifest
-        .map(|m| m.name.trim())
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| stem.clone());
-    let description = manifest
-        .map(|m| m.description.trim())
-        .filter(|desc| !desc.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| auto_description(&parsed));
-
     let meta = PluginMeta {
         id,
         name,
         description,
-        version: manifest
-            .map(|m| m.version.trim().to_string())
-            .unwrap_or_default(),
-        author: manifest
-            .map(|m| m.author.trim().to_string())
-            .unwrap_or_default(),
+        version,
+        author,
         file,
         bundled: false,
         added_at: chrono::Utc::now().to_rfc3339(),
@@ -460,6 +470,16 @@ pub(crate) fn apply_plugin_in(
                 .map(|file| (file.section.clone(), file.path.clone()))
         })
         .collect();
+    let active_deletes: BTreeSet<(String, String)> = state
+        .installs
+        .iter()
+        .flat_map(|install| {
+            install
+                .deletes
+                .iter()
+                .map(|delete| (delete.section.clone(), delete.path.clone()))
+        })
+        .collect();
 
     // Проверяем все цели до любых изменений: путь не должен проходить
     // через файл/симлинк, перезаписывать каталог или чужой плагин.
@@ -472,7 +492,37 @@ pub(crate) fn apply_plugin_in(
                 project_target_display(&file.section, &file.rel_path)
             )));
         }
+        if active_deletes
+            .iter()
+            .any(|(section, path)| section == &file.section && paths_overlap(path, &file.rel_path))
+        {
+            return Err(MagicError::WriteError(format!(
+                "{} is inside a path deleted by another applied plugin",
+                project_target_display(&file.section, &file.rel_path)
+            )));
+        }
         validate_plugin_target(&project.join(&file.section), &file.rel_path)?;
+    }
+    for delete in &parsed.deletes {
+        crate::cancel::check()?;
+        let display = project_target_display(&delete.section, &delete.rel_path);
+        if active_files.iter().any(|(section, path)| {
+            section == &delete.section && paths_overlap(path, &delete.rel_path)
+        }) {
+            return Err(MagicError::WriteError(format!(
+                "{} would delete a file modified by another applied plugin",
+                display
+            )));
+        }
+        if active_deletes.iter().any(|(section, path)| {
+            section == &delete.section && paths_overlap(path, &delete.rel_path)
+        }) {
+            return Err(MagicError::WriteError(format!(
+                "{} is already deleted by another applied plugin",
+                display
+            )));
+        }
+        validate_plugin_delete_target(&project.join(&delete.section), &delete.rel_path)?;
     }
 
     let config_dir = project.join(CONFIG_DIR);
@@ -487,6 +537,7 @@ pub(crate) fn apply_plugin_in(
     let mut meta_sections = BTreeSet::new();
     meta_sections.extend(parsed.fs_config.keys().cloned());
     meta_sections.extend(parsed.file_contexts.keys().cloned());
+    meta_sections.extend(parsed.deletes.iter().map(|delete| delete.section.clone()));
 
     let mut sidecar_snapshots: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     for section in &meta_sections {
@@ -502,8 +553,11 @@ pub(crate) fn apply_plugin_in(
     let mut new_base_files: Vec<PathBuf> = Vec::new();
 
     let mut installed_files: Vec<InstalledFile> = Vec::new();
+    let mut installed_deletes: Vec<InstalledDelete> = Vec::new();
     let mut files_added = 0usize;
     let mut files_replaced = 0usize;
+    let mut paths_deleted = 0usize;
+    let mut paths_missing = 0usize;
 
     let apply_result = (|| -> Result<()> {
         // 1. Резервные копии исходных sidecar для затронутых разделов.
@@ -594,7 +648,37 @@ pub(crate) fn apply_plugin_in(
             }
         }
 
-        // 3. Добавляем запись об установке и пересобираем sidecar из
+        // 3. Удаляем перечисленные в plugin.json пути: переносим их в
+        //    резервную копию, чтобы «Remove from project» вернул всё как было.
+        for delete in &parsed.deletes {
+            crate::cancel::check()?;
+            let section_dir = project.join(&delete.section);
+            let target = section_dir.join(&delete.rel_path);
+            let exists = validate_plugin_delete_target(&section_dir, &delete.rel_path)?;
+            let backup_rel = if exists {
+                let rel = format!(
+                    "{}/{}/{}/{}",
+                    BACKUPS_DIR, backup_name, delete.section, delete.rel_path
+                );
+                let dst = state_dir.join(&rel);
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::rename(&target, &dst)?;
+                paths_deleted += 1;
+                Some(rel)
+            } else {
+                paths_missing += 1;
+                None
+            };
+            installed_deletes.push(InstalledDelete {
+                section: delete.section.clone(),
+                path: delete.rel_path.clone(),
+                backup: backup_rel,
+            });
+        }
+
+        // 4. Добавляем запись об установке и пересобираем sidecar из
         //    базового слоя и всех активных плагинов по порядку.
         state.installs.push(InstalledPlugin {
             id: meta.id.clone(),
@@ -603,6 +687,7 @@ pub(crate) fn apply_plugin_in(
             applied_at: chrono::Utc::now().to_rfc3339(),
             sections: parsed.sections.iter().cloned().collect(),
             files: installed_files.clone(),
+            deletes: installed_deletes.clone(),
             metadata: InstallMetadata {
                 fs_config: parsed.fs_config.clone(),
                 file_contexts: parsed.file_contexts.clone(),
@@ -612,18 +697,19 @@ pub(crate) fn apply_plugin_in(
         write_project_sidecars(project, &state)?;
         save_project_state(project, &state)?;
         tracing::info!(
-            "plugin '{}' applied to '{}': {} added, {} replaced",
+            "plugin '{}' applied to '{}': {} added, {} replaced, {} deleted",
             meta.name,
             project_name,
             files_added,
-            files_replaced
+            files_replaced,
+            paths_deleted
         );
         Ok(())
     })();
 
     if let Err(err) = apply_result {
         // Откат: файлы, бэкапы, sidecar и состояние возвращаются как были.
-        rollback_applied_files(project, &state_dir, &installed_files);
+        rollback_applied_files(project, &state_dir, &installed_files, &installed_deletes);
         let _ = fs::remove_dir_all(&backup_dir);
         for path in &new_base_files {
             let _ = fs::remove_file(path);
@@ -657,6 +743,8 @@ pub(crate) fn apply_plugin_in(
         sections: parsed.sections.into_iter().collect(),
         files_added,
         files_replaced,
+        paths_deleted,
+        paths_missing,
         fs_config_entries,
         file_context_entries,
     })
@@ -680,6 +768,7 @@ pub(crate) fn unapply_plugin_in(project: &Path, plugin_id: &str) -> Result<Plugi
     let install = state.installs.remove(index);
     let mut files_removed = 0usize;
     let mut files_restored = 0usize;
+    let mut paths_restored = 0usize;
 
     for file in install.files.iter().rev() {
         crate::cancel::check()?;
@@ -709,6 +798,30 @@ pub(crate) fn unapply_plugin_in(project: &Path, plugin_id: &str) -> Result<Plugi
         }
     }
 
+    // Возвращаем удалённые плагином файлы и каталоги из резервной копии.
+    for delete in install.deletes.iter().rev() {
+        crate::cancel::check()?;
+        let Some(backup_rel) = &delete.backup else {
+            continue;
+        };
+        let backup = state_dir.join(backup_rel);
+        if fs::symlink_metadata(&backup).is_err() {
+            continue;
+        }
+        let target = project.join(&delete.section).join(&delete.path);
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(MagicError::WriteError(format!(
+                "Cannot restore {}: path already exists",
+                project_target_display(&delete.section, &delete.path)
+            )));
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::rename(&backup, &target)?;
+        paths_restored += 1;
+    }
+
     crate::cancel::check()?;
     let backup_dir = state_dir
         .join(BACKUPS_DIR)
@@ -731,6 +844,7 @@ pub(crate) fn unapply_plugin_in(project: &Path, plugin_id: &str) -> Result<Plugi
         name: install.name,
         files_removed,
         files_restored,
+        paths_restored,
     })
 }
 
@@ -768,6 +882,7 @@ pub(crate) fn on_section_deleted(project: &Path, section: &str) -> Result<()> {
             }
         }
         install.files = kept;
+        install.deletes.retain(|delete| delete.section != section);
         install.metadata.fs_config.remove(section);
         install.metadata.file_contexts.remove(section);
         install.sections.retain(|name| name != section);
@@ -777,6 +892,7 @@ pub(crate) fn on_section_deleted(project: &Path, section: &str) -> Result<()> {
     let mut kept_installs = Vec::new();
     for install in state.installs.drain(..) {
         if install.files.is_empty()
+            && install.deletes.is_empty()
             && install.metadata.fs_config.is_empty()
             && install.metadata.file_contexts.is_empty()
         {
@@ -824,9 +940,11 @@ fn ensure_library(kitchen: &Path) -> Result<(PathBuf, PluginRegistry)> {
     let mut registry = load_registry(&dir)?;
     let mut dirty = false;
 
-    // Встроенные примеры копируются из ресурсов приложения, а в
-    // dev-запуске — из `src-tauri/resources/plugins` исходников, если
-    // их ещё нет в библиотеке и пользователь их не удалял.
+    // Встроенные плагины — самостоятельные zip-архивы в ресурсах
+    // приложения (или в `src-tauri/resources/plugins` исходников при
+    // dev-запуске). Каждый архив описывает себя через `plugin.json`,
+    // поэтому новый плагин достаточно положить в папку ресурсов — без
+    // правок кода и общего реестра.
     let mut seed_dirs: Vec<PathBuf> = Vec::new();
     if let Some(resource) = RESOURCE_DIR.get() {
         seed_dirs.push(resource.join(LIBRARY_DIR));
@@ -846,25 +964,65 @@ fn ensure_library(kitchen: &Path) -> Result<(PathBuf, PluginRegistry)> {
             continue;
         }
         seen_seed_dirs.push(seed_dir.clone());
-        let seed_registry = load_registry(&seed_dir).unwrap_or_default();
-        for seed_meta in seed_registry.plugins {
+        for file in list_zip_files(&seed_dir)? {
             crate::cancel::check()?;
-            if registry.dismissed.iter().any(|id| id == &seed_meta.id) {
+            let src = seed_dir.join(&file);
+            let parsed = match read_plugin_zip(&src, false) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    tracing::warn!("plugins: skipping bundled '{}': {}", src.display(), err);
+                    continue;
+                }
+            };
+            let (id, name, description, version, author) =
+                manifest_metadata(&parsed, zip_stem(&file));
+            let existing_by_file = registry.plugins.iter().position(|meta| meta.file == file);
+            let dismissed_id = existing_by_file
+                .map(|index| registry.plugins[index].id.clone())
+                .unwrap_or_else(|| id.clone());
+            if registry
+                .dismissed
+                .iter()
+                .any(|dismissed| dismissed == &dismissed_id)
+            {
                 continue;
             }
-            let dst = dir.join(&seed_meta.file);
-            let src = seed_dir.join(&seed_meta.file);
-            if !dst.exists() && src.is_file() {
+            if existing_by_file.is_none() && registry.plugins.iter().any(|meta| meta.id == id) {
+                continue;
+            }
+            let dst = dir.join(&file);
+            if !dst.exists() && !same_dir(&seed_dir, &dir) {
                 if let Err(err) = crate::cancel::copy_file(&src, &dst) {
                     let _ = fs::remove_file(&dst);
                     return Err(err);
                 }
                 dirty = true;
             }
-            if !registry.plugins.iter().any(|meta| meta.id == seed_meta.id) && dst.is_file() {
-                let mut meta = seed_meta;
-                meta.bundled = true;
-                registry.plugins.push(meta);
+            if !dst.is_file() {
+                continue;
+            }
+            if let Some(index) = existing_by_file {
+                let meta = &mut registry.plugins[index];
+                if !meta.bundled {
+                    meta.bundled = true;
+                    dirty = true;
+                }
+                if parsed.manifest.is_some()
+                    && sync_manifest_metadata(meta, name, description, version, author)
+                {
+                    dirty = true;
+                }
+            } else {
+                registry.plugins.push(PluginMeta {
+                    id,
+                    name,
+                    description,
+                    version,
+                    author,
+                    file,
+                    bundled: true,
+                    added_at: String::new(),
+                });
                 dirty = true;
             }
         }
@@ -877,80 +1035,139 @@ fn ensure_library(kitchen: &Path) -> Result<(PathBuf, PluginRegistry)> {
         .iter()
         .map(|meta| meta.file.clone())
         .collect();
-    if let Ok(entries) = fs::read_dir(&dir) {
-        let mut files: Vec<String> = entries
-            .flatten()
-            .filter_map(|entry| {
-                if !entry.file_type().ok()?.is_file() {
-                    return None;
-                }
-                let name = entry.file_name().into_string().ok()?;
-                if name.starts_with('.') || !name.to_ascii_lowercase().ends_with(".zip") {
-                    return None;
-                }
-                Some(name)
-            })
-            .collect();
-        files.sort();
-        for file in files {
-            crate::cancel::check()?;
-            if known_files.contains(&file) {
-                continue;
-            }
-            let path = dir.join(&file);
-            let parsed = match read_plugin_zip(&path, false) {
-                Ok(parsed) => parsed,
-                Err(err) => {
-                    tracing::warn!("plugins: skipping '{}': {}", path.display(), err);
-                    continue;
-                }
-            };
-            let stem = file
-                .strip_suffix(".zip")
-                .or_else(|| file.strip_suffix(".ZIP"))
-                .unwrap_or(&file);
-            let manifest = parsed.manifest.as_ref();
-            let raw_id = manifest
-                .map(|m| m.id.trim())
-                .filter(|id| !id.is_empty())
-                .unwrap_or(stem);
-            let id = unique_plugin_id(&registry, &make_plugin_id(raw_id));
-            if registry.dismissed.iter().any(|dismissed| dismissed == &id) {
-                continue;
-            }
-            let name = manifest
-                .map(|m| m.name.trim())
-                .filter(|name| !name.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| stem.to_string());
-            let description = manifest
-                .map(|m| m.description.trim())
-                .filter(|desc| !desc.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| auto_description(&parsed));
-            registry.plugins.push(PluginMeta {
-                id,
-                name,
-                description,
-                version: manifest
-                    .map(|m| m.version.trim().to_string())
-                    .unwrap_or_default(),
-                author: manifest
-                    .map(|m| m.author.trim().to_string())
-                    .unwrap_or_default(),
-                file: file.clone(),
-                bundled: false,
-                added_at: chrono::Utc::now().to_rfc3339(),
-            });
-            known_files.insert(file);
-            dirty = true;
+    for file in list_zip_files(&dir)? {
+        crate::cancel::check()?;
+        if known_files.contains(&file) {
+            continue;
         }
+        let path = dir.join(&file);
+        let parsed = match read_plugin_zip(&path, false) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                tracing::warn!("plugins: skipping '{}': {}", path.display(), err);
+                continue;
+            }
+        };
+        let (base_id, name, description, version, author) =
+            manifest_metadata(&parsed, zip_stem(&file));
+        if registry
+            .dismissed
+            .iter()
+            .any(|dismissed| dismissed == &base_id)
+        {
+            continue;
+        }
+        let id = unique_plugin_id(&registry, &base_id);
+        registry.plugins.push(PluginMeta {
+            id,
+            name,
+            description,
+            version,
+            author,
+            file: file.clone(),
+            bundled: false,
+            added_at: chrono::Utc::now().to_rfc3339(),
+        });
+        known_files.insert(file);
+        dirty = true;
     }
 
     if dirty {
         save_registry(&dir, &registry)?;
     }
     Ok((dir, registry))
+}
+
+fn list_zip_files(dir: &Path) -> Result<Vec<String>> {
+    let mut files = Vec::new();
+    if !dir.is_dir() {
+        return Ok(files);
+    }
+    for entry in fs::read_dir(dir)? {
+        crate::cancel::check()?;
+        let entry = entry?;
+        if !entry
+            .file_type()
+            .map(|kind| kind.is_file())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let Some(name) = entry.file_name().into_string().ok() else {
+            continue;
+        };
+        if name.starts_with('.') || !name.to_ascii_lowercase().ends_with(".zip") {
+            continue;
+        }
+        files.push(name);
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn zip_stem(file: &str) -> &str {
+    if file.len() >= 4 && file[file.len() - 4..].eq_ignore_ascii_case(".zip") {
+        &file[..file.len() - 4]
+    } else {
+        file
+    }
+}
+
+/// Метаданные архива: значения из `plugin.json`, а без него — имя файла
+/// и автоматическое описание по составу архива.
+fn manifest_metadata(
+    parsed: &ParsedPlugin,
+    fallback_stem: &str,
+) -> (String, String, String, String, String) {
+    let manifest = parsed.manifest.as_ref();
+    let raw_id = manifest
+        .map(|m| m.id.trim())
+        .filter(|id| !id.is_empty())
+        .unwrap_or(fallback_stem);
+    let name = manifest
+        .map(|m| m.name.trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| fallback_stem.to_string());
+    let description = manifest
+        .map(|m| m.description.trim())
+        .filter(|desc| !desc.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| auto_description(parsed));
+    let version = manifest
+        .map(|m| m.version.trim().to_string())
+        .unwrap_or_default();
+    let author = manifest
+        .map(|m| m.author.trim().to_string())
+        .unwrap_or_default();
+    (make_plugin_id(raw_id), name, description, version, author)
+}
+
+fn sync_manifest_metadata(
+    meta: &mut PluginMeta,
+    name: String,
+    description: String,
+    version: String,
+    author: String,
+) -> bool {
+    let mut changed = false;
+    if meta.name != name {
+        meta.name = name;
+        changed = true;
+    }
+    if meta.description != description {
+        meta.description = description;
+        changed = true;
+    }
+    if meta.version != version {
+        meta.version = version;
+        changed = true;
+    }
+    if meta.author != author {
+        meta.author = author;
+        changed = true;
+    }
+    changed
 }
 
 fn load_registry(dir: &Path) -> Result<PluginRegistry> {
@@ -1031,6 +1248,7 @@ fn build_plugin_info(
         bundled: meta.bundled,
         sections: parsed.sections.iter().cloned().collect(),
         file_count: parsed.file_count,
+        delete_count: parsed.deletes.len(),
         total_bytes: parsed.total_bytes,
         fs_config_entries: parsed.fs_config.values().map(BTreeMap::len).sum(),
         file_context_entries: parsed.file_contexts.values().map(BTreeMap::len).sum(),
@@ -1205,12 +1423,92 @@ fn read_plugin_zip(path: &Path, load_data: bool) -> Result<ParsedPlugin> {
         });
     }
 
+    let delete_specs = parsed
+        .manifest
+        .as_ref()
+        .map(|manifest| manifest.delete.clone())
+        .unwrap_or_default();
+    let mut seen_deletes: BTreeSet<(String, String)> = BTreeSet::new();
+    for raw in &delete_specs {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let parts = normalize_zip_path(raw).map_err(|reason| {
+            MagicError::ParseError(format!("Unsafe delete path '{}': {}", raw, reason))
+        })?;
+        if parts.len() < 2 {
+            return Err(MagicError::ParseError(format!(
+                "Invalid delete path '{}': expected <section>/<path>",
+                raw
+            )));
+        }
+        let section = parts[0].clone();
+        validate_section_name(&section)?;
+        let rel_path = parts[1..].join("/");
+        if !seen_deletes.insert((section.clone(), rel_path.clone())) {
+            return Err(MagicError::ParseError(format!(
+                "Duplicate delete path in plugin: {}",
+                raw
+            )));
+        }
+        parsed.deletes.push(PluginDelete { section, rel_path });
+    }
+    for (index, delete) in parsed.deletes.iter().enumerate() {
+        for other in &parsed.deletes[index + 1..] {
+            if delete.section == other.section && paths_overlap(&delete.rel_path, &other.rel_path) {
+                return Err(MagicError::ParseError(format!(
+                    "Overlapping delete paths in plugin: {} and {}",
+                    project_target_display(&delete.section, &delete.rel_path),
+                    project_target_display(&other.section, &other.rel_path)
+                )));
+            }
+        }
+        for file in &parsed.files {
+            if delete.section == file.section && paths_overlap(&delete.rel_path, &file.rel_path) {
+                return Err(MagicError::ParseError(format!(
+                    "Plugin both writes and deletes {}",
+                    project_target_display(&delete.section, &delete.rel_path)
+                )));
+            }
+        }
+        let overlaps_metadata = parsed
+            .fs_config
+            .get(&delete.section)
+            .map(|entries| {
+                entries
+                    .keys()
+                    .any(|path| !path.is_empty() && paths_overlap(path, &delete.rel_path))
+            })
+            .unwrap_or(false)
+            || parsed
+                .file_contexts
+                .get(&delete.section)
+                .map(|entries| {
+                    entries
+                        .keys()
+                        .any(|path| !path.is_empty() && paths_overlap(path, &delete.rel_path))
+                })
+                .unwrap_or(false);
+        if overlaps_metadata {
+            return Err(MagicError::ParseError(format!(
+                "Plugin both sets metadata and deletes {}",
+                project_target_display(&delete.section, &delete.rel_path)
+            )));
+        }
+        parsed.sections.insert(delete.section.clone());
+    }
+
     parsed.fs_config_entries = parsed.fs_config.values().map(BTreeMap::len).sum();
     parsed.file_context_entries = parsed.file_contexts.values().map(BTreeMap::len).sum();
 
-    if parsed.files.is_empty() && parsed.fs_config.is_empty() && parsed.file_contexts.is_empty() {
+    if parsed.files.is_empty()
+        && parsed.deletes.is_empty()
+        && parsed.fs_config.is_empty()
+        && parsed.file_contexts.is_empty()
+    {
         return Err(MagicError::ParseError(
-            "Plugin archive has no section files or metadata".into(),
+            "Plugin archive has no section files, delete paths or metadata".into(),
         ));
     }
 
@@ -1253,6 +1551,17 @@ fn normalize_zip_path(raw: &str) -> std::result::Result<Vec<String>, &'static st
         parts.push(part.to_string());
     }
     Ok(parts)
+}
+
+fn path_is_within(path: &str, ancestor: &str) -> bool {
+    path == ancestor
+        || (path.len() > ancestor.len()
+            && path.starts_with(ancestor)
+            && path.as_bytes().get(ancestor.len()) == Some(&b'/'))
+}
+
+fn paths_overlap(a: &str, b: &str) -> bool {
+    path_is_within(a, b) || path_is_within(b, a)
 }
 
 fn is_sidecar_file(name: &str) -> bool {
@@ -1415,6 +1724,40 @@ fn validate_plugin_target(section_dir: &Path, rel_path: &str) -> Result<bool> {
     }
 }
 
+fn validate_plugin_delete_target(section_dir: &Path, rel_path: &str) -> Result<bool> {
+    let components: Vec<&str> = rel_path.split('/').collect();
+    if components.is_empty() || components.iter().any(|part| part.is_empty()) {
+        return Err(MagicError::ParseError(format!(
+            "Invalid delete path in plugin: '{}'",
+            rel_path
+        )));
+    }
+
+    let mut cursor = section_dir.to_path_buf();
+    for component in &components[..components.len() - 1] {
+        cursor.push(component);
+        match fs::symlink_metadata(&cursor) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return Err(MagicError::WriteError(format!(
+                        "Cannot delete through non-directory path: {}",
+                        cursor.display()
+                    )));
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => return Err(MagicError::Io(err.to_string())),
+        }
+    }
+    cursor.push(components[components.len() - 1]);
+
+    match fs::symlink_metadata(&cursor) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(MagicError::Io(err.to_string())),
+    }
+}
+
 fn set_unix_mode(path: &Path, mode: u32) {
     #[cfg(unix)]
     {
@@ -1443,7 +1786,35 @@ fn cleanup_empty_parents(project: &Path, section: &str, rel_path: &str) {
     }
 }
 
-fn rollback_applied_files(project: &Path, state_dir: &Path, files: &[InstalledFile]) {
+fn rollback_applied_files(
+    project: &Path,
+    state_dir: &Path,
+    files: &[InstalledFile],
+    deletes: &[InstalledDelete],
+) {
+    for delete in deletes.iter().rev() {
+        let Some(backup_rel) = &delete.backup else {
+            continue;
+        };
+        let backup = state_dir.join(backup_rel);
+        if fs::symlink_metadata(&backup).is_err() {
+            continue;
+        }
+        let target = project.join(&delete.section).join(&delete.path);
+        if fs::symlink_metadata(&target).is_ok() {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Err(err) = fs::rename(&backup, &target) {
+            tracing::error!(
+                "plugins: failed to roll back deleted {}: {}",
+                target.display(),
+                err
+            );
+        }
+    }
     for file in files.iter().rev() {
         let target = project.join(&file.section).join(&file.path);
         if file.action == "replaced" {
@@ -1474,6 +1845,7 @@ fn write_project_sidecars(project: &Path, state: &ProjectPluginState) -> Result<
     for install in &state.installs {
         sections.extend(install.metadata.fs_config.keys().cloned());
         sections.extend(install.metadata.file_contexts.keys().cloned());
+        sections.extend(install.deletes.iter().map(|delete| delete.section.clone()));
     }
 
     for section in sections {
@@ -1509,6 +1881,11 @@ fn write_project_sidecars(project: &Path, state: &ProjectPluginState) -> Result<
             if let Some(entries) = install.metadata.fs_config.get(&section) {
                 for (path, entry) in entries {
                     fs_map.insert(path.clone(), entry.clone());
+                }
+            }
+            for delete in &install.deletes {
+                if delete.section == section {
+                    fs_map.retain(|path, _| !path_is_within(path, &delete.path));
                 }
             }
         }
@@ -1558,6 +1935,11 @@ fn write_project_sidecars(project: &Path, state: &ProjectPluginState) -> Result<
                     fc_map.insert(path.clone(), context.clone());
                 }
             }
+            for delete in &install.deletes {
+                if delete.section == section {
+                    fc_map.retain(|path, _| !path_is_within(path, &delete.path));
+                }
+            }
         }
         let fc_path = config_dir.join(&fc_name);
         if fc_map.is_empty() && !fc_base_existed {
@@ -1595,6 +1977,7 @@ fn cleanup_unused_sidecars(
     for install in &state.installs {
         needed_sections.extend(install.metadata.fs_config.keys().cloned());
         needed_sections.extend(install.metadata.file_contexts.keys().cloned());
+        needed_sections.extend(install.deletes.iter().map(|delete| delete.section.clone()));
     }
 
     let keys: Vec<String> = state.base_sidecars.keys().cloned().collect();
@@ -1691,6 +2074,19 @@ mod tests {
         )
         .unwrap();
         dir
+    }
+
+    fn seed_bundled_resources(kitchen: &Path) {
+        let seed = kitchen.join("src-tauri/resources/plugins");
+        fs::create_dir_all(&seed).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/plugins");
+        for entry in fs::read_dir(&source).unwrap() {
+            let entry = entry.unwrap();
+            if !entry.file_type().unwrap().is_file() {
+                continue;
+            }
+            fs::copy(entry.path(), seed.join(entry.file_name())).unwrap();
+        }
     }
 
     fn write_plugin(kitchen: &Path, id: &str, entries: &[(&str, &[u8])]) {
@@ -1853,158 +2249,212 @@ mod tests {
     }
 
     #[test]
-    fn bundled_example_plugins_apply_and_stack_with_real_metadata() {
-        let project = setup_project();
-        fs::create_dir_all(project.path().join("vendor/lib")).unwrap();
-        fs::write(project.path().join("vendor/lib/keep.so"), b"keep").unwrap();
+    fn bundled_plugins_are_self_describing_and_apply_generically() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/plugins");
+        let mut archives = Vec::new();
+        for entry in fs::read_dir(&source).unwrap() {
+            let entry = entry.unwrap();
+            if !entry.file_type().unwrap().is_file() {
+                continue;
+            }
+            let name = entry.file_name().into_string().unwrap();
+            if !name.to_ascii_lowercase().ends_with(".zip") {
+                continue;
+            }
+            archives.push(name);
+        }
+        archives.sort();
+        assert!(!archives.is_empty(), "bundled plugin directory is empty");
 
+        let kitchen = tempfile::tempdir().unwrap();
+        seed_bundled_resources(kitchen.path());
+
+        let listed = list_plugins_in(kitchen.path(), None).unwrap();
+        assert_eq!(listed.len(), archives.len());
+        for file in &archives {
+            let src = source.join(file);
+            let parsed = read_plugin_zip(&src, true).unwrap();
+            let manifest = parsed
+                .manifest
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} has no plugin.json", file));
+            assert!(!manifest.id.trim().is_empty(), "{} has no id", file);
+            assert!(!manifest.name.trim().is_empty(), "{} has no name", file);
+            let id = make_plugin_id(manifest.id.trim());
+
+            let info = listed
+                .iter()
+                .find(|plugin| plugin.id == id)
+                .unwrap_or_else(|| panic!("{} was not discovered", file));
+            assert_eq!(info.name, manifest.name.trim());
+            assert_eq!(info.description, manifest.description.trim());
+            assert_eq!(info.version, manifest.version.trim());
+            assert_eq!(info.author, manifest.author.trim());
+            assert!(info.bundled);
+            assert_eq!(info.file, *file);
+            assert_eq!(
+                info.sections,
+                parsed.sections.iter().cloned().collect::<Vec<_>>()
+            );
+            assert_eq!(info.file_count, parsed.file_count);
+            assert_eq!(info.delete_count, parsed.deletes.len());
+            assert_eq!(info.fs_config_entries, parsed.fs_config_entries);
+            assert_eq!(info.file_context_entries, parsed.file_context_entries);
+            assert!(kitchen.path().join("plugins").join(file).is_file());
+
+            // Apply to a fresh project that has every section the plugin touches.
+            let project = tempfile::tempdir().unwrap();
+            let root = project.path();
+            fs::create_dir_all(root.join("config")).unwrap();
+            let keep = "__magickitchen_plugin_test_keep__";
+            for section in &parsed.sections {
+                fs::create_dir_all(root.join(section)).unwrap();
+                fs::write(root.join(section).join(keep), b"keep").unwrap();
+                fs::write(
+                    root.join("config").join(format!("{}_fs_config", section)),
+                    format!("{} 0 0 0644\n", keep),
+                )
+                .unwrap();
+                fs::write(
+                    root.join("config")
+                        .join(format!("{}_file_contexts", section)),
+                    format!("/{} u:object_r:vendor_file:s0\n", keep),
+                )
+                .unwrap();
+            }
+
+            let result = apply_plugin_in(kitchen.path(), root, "Magic_test", &id).unwrap();
+            assert_eq!(result.plugin_id, id);
+            assert_eq!(
+                result.sections,
+                parsed.sections.iter().cloned().collect::<Vec<_>>()
+            );
+            assert_eq!(result.files_added, parsed.file_count);
+            assert_eq!(result.files_replaced, 0);
+            assert_eq!(result.paths_deleted, 0);
+            assert_eq!(result.paths_missing, parsed.deletes.len());
+            assert_eq!(result.fs_config_entries, parsed.fs_config_entries);
+            assert_eq!(result.file_context_entries, parsed.file_context_entries);
+
+            for file_entry in &parsed.files {
+                let target = root.join(&file_entry.section).join(&file_entry.rel_path);
+                assert_eq!(
+                    fs::read(&target).unwrap(),
+                    file_entry.data,
+                    "{}",
+                    target.display()
+                );
+                #[cfg(unix)]
+                if let Some(entry) = parsed
+                    .fs_config
+                    .get(&file_entry.section)
+                    .and_then(|entries| entries.get(&file_entry.rel_path))
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    assert_eq!(
+                        fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+                        entry.mode & 0o777
+                    );
+                }
+            }
+            for (section, entries) in &parsed.fs_config {
+                let actual = fscontext::read_fs_config(
+                    &root.join("config").join(format!("{}_fs_config", section)),
+                )
+                .unwrap();
+                for (path, expected) in entries {
+                    let got = actual
+                        .get(path)
+                        .unwrap_or_else(|| panic!("missing fs_config {} {}", section, path));
+                    assert_eq!(
+                        (got.uid, got.gid, got.mode, got.capabilities),
+                        (
+                            expected.uid,
+                            expected.gid,
+                            expected.mode,
+                            expected.capabilities
+                        )
+                    );
+                }
+                assert!(actual.contains_key(keep));
+            }
+            for (section, entries) in &parsed.file_contexts {
+                let actual = fscontext::read_file_contexts(
+                    &root
+                        .join("config")
+                        .join(format!("{}_file_contexts", section)),
+                )
+                .unwrap();
+                for (path, expected) in entries {
+                    assert_eq!(
+                        actual.get(path),
+                        Some(expected),
+                        "file_context {} {}",
+                        section,
+                        path
+                    );
+                }
+                assert!(actual.contains_key(keep));
+            }
+
+            let unapply = unapply_plugin_in(root, &id).unwrap();
+            assert_eq!(unapply.files_removed, parsed.file_count);
+            assert_eq!(unapply.files_restored, 0);
+            assert_eq!(unapply.paths_restored, 0);
+            for file_entry in &parsed.files {
+                assert!(!root
+                    .join(&file_entry.section)
+                    .join(&file_entry.rel_path)
+                    .exists());
+            }
+            for section in &parsed.sections {
+                assert!(root.join(section).join(keep).is_file());
+                assert_eq!(
+                    fs::read_to_string(root.join("config").join(format!("{}_fs_config", section)))
+                        .unwrap(),
+                    format!("{} 0 0 0644\n", keep)
+                );
+                assert_eq!(
+                    fs::read_to_string(
+                        root.join("config")
+                            .join(format!("{}_file_contexts", section))
+                    )
+                    .unwrap(),
+                    format!("/{} u:object_r:vendor_file:s0\n", keep)
+                );
+            }
+            assert!(!root.join("config/.plugins").exists());
+        }
+    }
+
+    #[test]
+    fn bundled_plugin_is_seeded_from_manifest_without_registry() {
         let kitchen = tempfile::tempdir().unwrap();
         let seed = kitchen.path().join("src-tauri/resources/plugins");
         fs::create_dir_all(&seed).unwrap();
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/plugins");
-        for file in [
-            "plugins.json",
-            "coloros16-hals.zip",
-            "coloros17-engineer-hal.zip",
-        ] {
-            fs::copy(source.join(file), seed.join(file)).unwrap();
-        }
-
-        let list = list_plugins_in(kitchen.path(), Some(project.path())).unwrap();
-        assert_eq!(list.len(), 2);
-        let coloros = list
-            .iter()
-            .find(|plugin| plugin.id == "coloros16-hals")
-            .expect("coloros example");
-        assert_eq!(coloros.name, "ColorOS 16/17 Hals");
-        assert_eq!(coloros.sections, vec!["odm", "vendor"]);
-        assert_eq!(coloros.file_count, 129);
-        assert!(coloros.bundled);
-        let engineer = list
-            .iter()
-            .find(|plugin| plugin.id == "coloros17-engineer-hal")
-            .expect("engineer example");
-        assert_eq!(engineer.name, "ColorOS 17 Engineer Hal");
-        assert_eq!(engineer.sections, vec!["odm"]);
-        assert_eq!(engineer.file_count, 3);
-        assert!(kitchen.path().join("plugins/coloros16-hals.zip").is_file());
-
-        let first = apply_plugin_in(
-            kitchen.path(),
-            project.path(),
-            "Magic_test",
-            "coloros16-hals",
-        )
-        .unwrap();
-        assert_eq!(first.files_added, 129);
-        assert_eq!(first.files_replaced, 0);
-        assert_eq!(first.sections, vec!["odm", "vendor"]);
-        assert!(project
-            .path()
-            .join("odm/bin/hw/vendor.oplus.hardware.charger-V3-service")
-            .is_file());
-        assert!(project
-            .path()
-            .join("vendor/lib/vendor.oplus.hardware.osense.client-V1-ndk_platform.so")
-            .is_file());
-
-        let fs_config =
-            fscontext::read_fs_config(&project.path().join("config/odm_fs_config")).unwrap();
-        assert_eq!(
-            fs_config["bin/hw/vendor.oplus.hardware.charger-V3-service"].gid,
-            2000
-        );
-        assert_eq!(
-            fs_config["bin/hw/vendor.oplus.hardware.charger-V3-service"].mode,
-            0o755
-        );
-        // Базовая запись сохранилась вместе с записями плагина.
-        assert_eq!(fs_config["bin/hw/existing"].gid, 2000);
-        let contexts =
-            fscontext::read_file_contexts(&project.path().join("config/odm_file_contexts"))
-                .unwrap();
-        assert_eq!(
-            contexts["bin/hw/vendor.oplus.hardware.charger-V3-service"],
-            "u:object_r:hal_allocator_default_exec:s0"
-        );
-        let vendor_contexts =
-            fscontext::read_file_contexts(&project.path().join("config/vendor_file_contexts"))
-                .unwrap();
-        assert_eq!(
-            vendor_contexts["lib/vendor.oplus.hardware.osense.client-V1-ndk_platform.so"],
-            "u:object_r:same_process_hal_file:s0"
+        write_zip(
+            &seed.join("drop-in.zip"),
+            &[
+                (
+                    "plugin.json",
+                    br#"{"id":"drop-in","name":"Drop In","description":"Self-describing","version":"2","author":"Tester"}"#,
+                ),
+                ("odm/bin/tool", b"payload"),
+            ],
         );
 
-        let second = apply_plugin_in(
-            kitchen.path(),
-            project.path(),
-            "Magic_test",
-            "coloros17-engineer-hal",
-        )
-        .unwrap();
-        assert_eq!(second.files_added, 3);
-        assert_eq!(second.files_replaced, 0);
-        assert_eq!(second.fs_config_entries, 3);
-        assert_eq!(second.file_context_entries, 3);
-        let service = project
-            .path()
-            .join("odm/bin/hw/vendor.oplus.hardware.engineer-V1-service");
-        assert!(fs::metadata(&service).unwrap().len() > 0);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                fs::metadata(&service).unwrap().permissions().mode() & 0o777,
-                0o755
-            );
-        }
-
-        let fs_config =
-            fscontext::read_fs_config(&project.path().join("config/odm_fs_config")).unwrap();
-        assert_eq!(
-            fs_config["bin/hw/vendor.oplus.hardware.engineer-V1-service"].mode,
-            0o755
-        );
-        // Записи первого плагина никуда не делись после второго.
-        assert!(fs_config.contains_key("bin/hw/vendor.oplus.hardware.charger-V3-service"));
-        let contexts =
-            fscontext::read_file_contexts(&project.path().join("config/odm_file_contexts"))
-                .unwrap();
-        assert_eq!(
-            contexts["bin/hw/vendor.oplus.hardware.engineer-V1-service"],
-            "u:object_r:hal_allocator_default_exec:s0"
-        );
-        assert!(contexts.contains_key("bin/hw/vendor.oplus.hardware.charger-V3-service"));
-
-        // Снимаем нижний плагин: верхний остаётся вместе со своими
-        // метаданными, а coloros-файлы и его sidecar-записи исчезают.
-        let uncovered = unapply_plugin_in(project.path(), "coloros16-hals").unwrap();
-        assert_eq!(uncovered.files_removed, 129);
-        assert_eq!(uncovered.files_restored, 0);
-        assert!(!project
-            .path()
-            .join("odm/bin/hw/vendor.oplus.hardware.charger-V3-service")
-            .exists());
-        assert!(service.is_file());
-        assert!(!project.path().join("config/vendor_fs_config").exists());
-        assert!(!project.path().join("config/vendor_file_contexts").exists());
-        let fs_config =
-            fscontext::read_fs_config(&project.path().join("config/odm_fs_config")).unwrap();
-        assert_eq!(
-            fs_config["bin/hw/vendor.oplus.hardware.engineer-V1-service"].gid,
-            2000
-        );
-        assert!(!fs_config.contains_key("bin/hw/vendor.oplus.hardware.charger-V3-service"));
-        assert_eq!(fs_config["bin/hw/existing"].gid, 2000);
-
-        unapply_plugin_in(project.path(), "coloros17-engineer-hal").unwrap();
-        assert!(!service.exists());
-        assert!(!project.path().join("config/.plugins").exists());
-        let restored_fs = fs::read_to_string(project.path().join("config/odm_fs_config")).unwrap();
-        assert_eq!(
-            restored_fs,
-            "bin 0 0 0755\nbin/hw 0 0 0755\nbin/hw/existing 0 2000 0755\n"
-        );
+        let listed = list_plugins_in(kitchen.path(), None).unwrap();
+        assert_eq!(listed.len(), 1);
+        let plugin = &listed[0];
+        assert_eq!(plugin.id, "drop-in");
+        assert_eq!(plugin.name, "Drop In");
+        assert_eq!(plugin.description, "Self-describing");
+        assert_eq!(plugin.version, "2");
+        assert_eq!(plugin.author, "Tester");
+        assert!(plugin.bundled);
+        assert_eq!(plugin.file_count, 1);
+        assert!(kitchen.path().join("plugins/drop-in.zip").is_file());
+        assert!(kitchen.path().join("plugins/plugins.json").is_file());
     }
 
     #[test]
@@ -2135,5 +2585,209 @@ mod tests {
         fs::remove_file(project.path().join("config/vendor_file_contexts")).unwrap();
         assert!(!project.path().join("config/.plugins").exists());
         assert!(!project.path().join("config/vendor_fs_config").exists());
+    }
+
+    #[test]
+    fn delete_paths_roundtrip_restores_trees_and_filters_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        fs::create_dir_all(project.join("product/custom/3rd-party/apk")).unwrap();
+        fs::create_dir_all(project.join("product/custom/empty")).unwrap();
+        fs::write(project.join("product/custom/3rd-party/apk/app.apk"), b"apk").unwrap();
+        fs::write(project.join("product/keep.txt"), b"keep").unwrap();
+        fs::create_dir_all(project.join("system/system/app/AppCenter/oat")).unwrap();
+        fs::write(
+            project.join("system/system/app/AppCenter/AppCenter.apk"),
+            b"app",
+        )
+        .unwrap();
+        fs::create_dir_all(project.join("system/system/app/Keep")).unwrap();
+        fs::write(project.join("system/system/app/Keep/Keep.apk"), b"keep").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("3rd-party/apk/app.apk", project.join("product/custom/link"))
+            .unwrap();
+        fs::create_dir_all(project.join("config")).unwrap();
+
+        let product_fs = " 0 0 0755\ncustom 0 0 0755\ncustom/3rd-party 0 0 0755\ncustom/3rd-party/apk 0 0 0755\ncustom/3rd-party/apk/app.apk 0 0 0644\nkeep.txt 0 0 0644\n";
+        let product_fc = "/ u:object_r:system_file:s0\n/custom u:object_r:system_file:s0\n/custom/3rd-party u:object_r:system_file:s0\n/custom/3rd-party/apk/app\\.apk u:object_r:system_file:s0\n/keep.txt u:object_r:system_file:s0\n";
+        let system_fs = "system/app/AppCenter 0 0 0755\nsystem/app/AppCenter/AppCenter.apk 0 0 0644\nsystem/app/Keep 0 0 0755\nsystem/app/Keep/Keep.apk 0 0 0644\n";
+        let system_fc = "/system/app/AppCenter u:object_r:system_file:s0\n/system/app/AppCenter/AppCenter\\.apk u:object_r:system_file:s0\n/system/app/Keep u:object_r:system_file:s0\n/system/app/Keep/Keep\\.apk u:object_r:system_file:s0\n";
+        fs::write(project.join("config/product_fs_config"), product_fs).unwrap();
+        fs::write(project.join("config/product_file_contexts"), product_fc).unwrap();
+        fs::write(project.join("config/system_fs_config"), system_fs).unwrap();
+        fs::write(project.join("config/system_file_contexts"), system_fc).unwrap();
+
+        let kitchen = tempfile::tempdir().unwrap();
+        write_plugin(
+            kitchen.path(),
+            "flyme-debloat",
+            &[(
+                "plugin.json",
+                br#"{"id":"flyme-debloat","name":"Flyme 12.7 Debloat","delete":["product/custom","system/system/app/AppCenter","system/system/app/Missing"]}"#,
+            )],
+        );
+
+        let list = list_plugins_in(kitchen.path(), Some(project)).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].delete_count, 3);
+        assert_eq!(list[0].file_count, 0);
+        assert_eq!(list[0].sections, vec!["product", "system"]);
+
+        let result =
+            apply_plugin_in(kitchen.path(), project, "Magic_test", "flyme-debloat").unwrap();
+        assert_eq!(result.files_added, 0);
+        assert_eq!(result.files_replaced, 0);
+        assert_eq!(result.paths_deleted, 2);
+        assert_eq!(result.paths_missing, 1);
+        assert!(!project.join("product/custom").exists());
+        assert!(!project.join("system/system/app/AppCenter").exists());
+        assert!(project.join("product/keep.txt").is_file());
+        assert!(project.join("system/system/app/Keep/Keep.apk").is_file());
+        assert!(project
+            .join("config/.plugins/backups/flyme-debloat/product/custom/3rd-party/apk/app.apk")
+            .is_file());
+
+        let product_fs_map =
+            fscontext::read_fs_config(&project.join("config/product_fs_config")).unwrap();
+        assert!(product_fs_map.contains_key("keep.txt"));
+        assert!(!product_fs_map.keys().any(|path| path.starts_with("custom")));
+        let product_fc_map =
+            fscontext::read_file_contexts(&project.join("config/product_file_contexts")).unwrap();
+        assert!(product_fc_map.contains_key("keep.txt"));
+        assert!(!product_fc_map.keys().any(|path| path.starts_with("custom")));
+        let system_fs_map =
+            fscontext::read_fs_config(&project.join("config/system_fs_config")).unwrap();
+        assert!(system_fs_map.contains_key("system/app/Keep/Keep.apk"));
+        assert!(!system_fs_map
+            .keys()
+            .any(|path| path.starts_with("system/app/AppCenter")));
+        let system_fc_map =
+            fscontext::read_file_contexts(&project.join("config/system_file_contexts")).unwrap();
+        assert!(system_fc_map.contains_key("system/app/Keep/Keep.apk"));
+        assert!(!system_fc_map
+            .keys()
+            .any(|path| path.starts_with("system/app/AppCenter")));
+
+        let result = unapply_plugin_in(project, "flyme-debloat").unwrap();
+        assert_eq!(result.files_removed, 0);
+        assert_eq!(result.files_restored, 0);
+        assert_eq!(result.paths_restored, 2);
+        assert_eq!(
+            fs::read(project.join("product/custom/3rd-party/apk/app.apk")).unwrap(),
+            b"apk"
+        );
+        assert!(project.join("product/custom/empty").is_dir());
+        #[cfg(unix)]
+        assert!(fs::symlink_metadata(project.join("product/custom/link"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            fs::read(project.join("system/system/app/AppCenter/AppCenter.apk")).unwrap(),
+            b"app"
+        );
+        assert_eq!(
+            fs::read_to_string(project.join("config/product_fs_config")).unwrap(),
+            product_fs
+        );
+        assert_eq!(
+            fs::read_to_string(project.join("config/product_file_contexts")).unwrap(),
+            product_fc
+        );
+        assert_eq!(
+            fs::read_to_string(project.join("config/system_fs_config")).unwrap(),
+            system_fs
+        );
+        assert_eq!(
+            fs::read_to_string(project.join("config/system_file_contexts")).unwrap(),
+            system_fc
+        );
+        assert!(!project.join("config/.plugins").exists());
+    }
+
+    #[test]
+    fn delete_plugin_rejects_invalid_and_conflicting_targets() {
+        let kitchen = tempfile::tempdir().unwrap();
+        for manifest in [
+            r#"{"delete":["../evil"]}"#,
+            r#"{"delete":["odm"]}"#,
+            r#"{"delete":["odm/bin","odm/bin/child"]}"#,
+            r#"{"delete":["odm/bin/tool"]}"#,
+        ] {
+            let entries: Vec<(&str, &[u8])> = if manifest.contains("odm/bin/tool") {
+                vec![
+                    ("plugin.json", manifest.as_bytes()),
+                    ("odm/bin/tool", b"file"),
+                ]
+            } else {
+                vec![("plugin.json", manifest.as_bytes())]
+            };
+            let src = tempfile::Builder::new()
+                .suffix(".zip")
+                .tempfile_in(kitchen.path())
+                .unwrap();
+            write_zip(src.path(), &entries);
+            assert!(
+                import_plugin_in(kitchen.path(), src.path()).is_err(),
+                "manifest should be rejected: {}",
+                manifest
+            );
+        }
+
+        let project = setup_project();
+        write_plugin(
+            kitchen.path(),
+            "overlay",
+            &[
+                ("plugin.json", br#"{"id":"overlay"}"#),
+                ("odm/bin/tool", b"x"),
+            ],
+        );
+        write_plugin(
+            kitchen.path(),
+            "debloat",
+            &[("plugin.json", br#"{"id":"debloat","delete":["odm/bin"]}"#)],
+        );
+
+        apply_plugin_in(kitchen.path(), project.path(), "Magic_test", "overlay").unwrap();
+        let err =
+            apply_plugin_in(kitchen.path(), project.path(), "Magic_test", "debloat").unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("modified by another applied plugin"));
+        unapply_plugin_in(project.path(), "overlay").unwrap();
+
+        apply_plugin_in(kitchen.path(), project.path(), "Magic_test", "debloat").unwrap();
+        let err =
+            apply_plugin_in(kitchen.path(), project.path(), "Magic_test", "overlay").unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("deleted by another applied plugin"));
+    }
+
+    #[test]
+    fn rollback_restores_moved_delete_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        fs::create_dir_all(project.join("product/custom/3rd-party")).unwrap();
+        fs::write(project.join("product/custom/3rd-party/app.apk"), b"apk").unwrap();
+        let state_dir = project_state_dir(project);
+        let backup_rel = "backups/debloat/product/custom";
+        let backup = state_dir.join(backup_rel);
+        fs::create_dir_all(backup.parent().unwrap()).unwrap();
+        fs::rename(project.join("product/custom"), &backup).unwrap();
+
+        let deletes = vec![InstalledDelete {
+            section: "product".to_string(),
+            path: "custom".to_string(),
+            backup: Some(backup_rel.to_string()),
+        }];
+        rollback_applied_files(project, &state_dir, &[], &deletes);
+
+        assert_eq!(
+            fs::read(project.join("product/custom/3rd-party/app.apk")).unwrap(),
+            b"apk"
+        );
+        assert!(!backup.exists());
     }
 }

@@ -24,13 +24,14 @@ Android .img kitchen — unpack, pack, and modify system images.
 - Inspect a Super image's metadata, partition table and raw `lpdump` output (Tools → Super → Super info dumper)
 - Restore owners, permissions, capabilities and SELinux labels from `config/`
 - Browse unpacked sections in the Explorer and edit text files in place
+- Open any file or APK entry from the Explorer's right-click menu in a full-window HEX editor with nibble/ASCII editing, selection, undo/redo, offset jump, hex/text search, and save/revert
 - Open an `.apk` in the Explorer and edit its classes in the Dex editor: disassemble to smali, search classes and code, edit with highlighting and find, then rebuild the apk
 - Unpack, edit and pack standalone `.arsc` resource tables, and edit the resource table inside an `.apk`
 - Open `AndroidManifest.xml` and `res/**/*.xml` inside an `.apk` in the text editor with XML highlighting and rebuild them together with smali and resource-table edits
-- Search partitions in `payload.bin` before extracting; the built-in Rust unpacker parses the manifest and supports full-OTA REPLACE, REPLACE_BZ, REPLACE_XZ, REPLACE_ZSTD, ZERO and DISCARD operations, unpacking selected partitions in parallel, each with its own task and progress in the Tasks dock
+- Search partitions in `payload.bin` before extracting; the built-in Rust unpacker parses the manifest and supports full-OTA REPLACE, REPLACE_BZ, REPLACE_XZ, REPLACE_ZSTD, ZERO and DISCARD operations, unpacking selected partitions in parallel, each with its own task and progress in the Tasks dock; optionally delete the source `payload.bin` after a successful unpack
 - Extract selected files straight from an image, without unpacking it all
 - Check split-CIL SELinux policies with `secilc`, `checkfc` and `checkseapp`, and auto-fix unresolved/redeclared CIL forms, invalid context lines and stale `precompiled_sepolicy` (Tools → SELinux Checker)
-- Plugin library (Plugins view): example overlays **ColorOS 16/17 Hals** and **ColorOS 17 Engineer Hal** are bundled, more zip plugins can be added, applied to unpacked sections with merged `fs_config`/`file_contexts` metadata, and removed to restore the project
+- Plugin library (Plugins view): modular self-describing zip plugins (bundled examples include **ColorOS 16/17 Hals**, **ColorOS 17 Engineer Hal**, **Flyme AUX Hal** and the **Flyme 12.7 Debloat** cleanup preset) can be dropped into the resources folder or added from disk, applied to unpacked sections with merged `fs_config`/`file_contexts` metadata or backup-backed file deletions, and removed to restore the project
 - Long-running unpack/pack, APK/dex/resource-table build, plugin apply/remove and SELinux check/fix operations stay tracked in the bottom-right **Tasks** dock; the Dex editor, resource-table editor and SELinux windows can also be sent to the background and restored when ready
 - Running tasks can be cancelled from the Tasks dock: child tools are stopped, partial output is removed, and payload partition tasks stop independently
 - Unpacked sections can be deleted from the project's section list; the folder, its `config/` sidecars and the section's plugin state are removed
@@ -122,14 +123,24 @@ The sidecars may use image-root paths (`odm/bin/...`) or section-relative
 paths (`bin/...`); the section prefix is stripped when merging. An optional
 `plugin.json` at the root supplies `id`, `name`, `description`, `version`
 and `author`; without it the file name and detected sections are used.
+It can also list paths to delete in a `delete` array, written relative to
+the project (`product/custom`, `system/system/app/AppCenter`); they are
+moved to the plugin backup on apply and restored on removal, and their
+entries are filtered out of the section sidecars while the plugin is
+active.
 
-The library lives in `<kitchen>/plugins/` (`*.zip` plus `plugins.json`).
-Two examples ship with the app and are seeded there on first use:
-**ColorOS 16/17 Hals** (`odm` + `vendor`, 129 files) and **ColorOS 17
-Engineer Hal** (`odm`, 3 files). Their archives and registry live in
-`src-tauri/resources/plugins/` and are bundled as Tauri resources; in a
-source checkout the same folder is used as the seed when the library is
-created. **Add plugin** imports any zip from disk, and zips dropped into the
+The library lives in `<kitchen>/plugins/` (`*.zip` plus a runtime
+`plugins.json` registry used for imported archives and dismissed examples).
+Bundled plugins are standalone, self-describing zip archives in
+`src-tauri/resources/plugins/`, each carrying its own `plugin.json`
+metadata (plus any `delete` paths). They are discovered automatically:
+`build.rs` discovers and watches every `*.zip` in that folder and
+`tauri.conf.json` bundles the folder with a glob, so adding or removing a
+bundled plugin is just dropping a self-contained zip into
+`src-tauri/resources/plugins/` — no code or registry changes are needed.
+On first use the archives are copied into the project kitchen library and
+marked as bundled; in a source checkout the same folder is used as the
+seed. **Add plugin** imports any zip from disk, and zips dropped into the
 library folder by hand are discovered automatically.
 
 Pick a project (defaults to the open project) and apply a plugin only when
@@ -212,6 +223,26 @@ is decided by the extension, by a signature (zip, ELF, dex, PNG, gzip,
 zstd, …) and, for files without an extension, by how much printable text
 is in the first kilobytes — a zip starts with printable bytes and has no
 NULs, so "valid utf-8" alone used to open an apk in the text editor.
+
+Right-click a file row (or press `ContextMenu` / `Shift+F10`) and choose
+**Open in HEX editor** to edit the raw bytes instead. This works for files
+on disk, symlinks, standalone `.arsc` files, and entries inside an `.apk`.
+The HEX editor takes over the window like the text editor and shows 16
+bytes per row with offset, hex and ASCII columns; rows are virtualized so
+even multi-megabyte files scroll smoothly. Click a byte to edit its high
+or low nibble, click the ASCII column to edit characters, drag or
+`Shift`-click to select, and use arrows, `PageUp`/`PageDown`,
+`Home`/`End`, `Ctrl+A` and `Tab` (switch hex/ASCII) to navigate. `Ctrl+Z`
+and `Ctrl+Y` undo/redo, `Ctrl+G` jumps to a hex offset, and `Ctrl+F`
+focuses the find bar (`Enter` / `Shift+Enter` cycle matches in hex or text
+mode). `Ctrl+S` saves, `Esc` closes, and unsaved changes are confirmed
+before closing or leaving the project.
+
+Disk files are rewritten in place, preserving their mode and owner.
+Archive entries are rewritten with a safe zip rewrite that raw-copies all
+other entries and keeps the archive comment and permissions, so the rest
+of the apk is untouched. The HEX editor accepts files up to 16 MiB; bytes
+travel over IPC as base64 to keep the JSON payload compact.
 
 ### Apk and smali
 
@@ -460,7 +491,7 @@ MagicKitchen/
 │   │   ├── plugins.rs   # Plugin library, apply/restore
 │   │   └── utils/       # Utilities
 │   ├── resources/
-│   │   └── plugins/     # Bundled example plugins + plugins.json
+│   │   └── plugins/     # Bundled self-describing plugin archives (*.zip)
 │   ├── Cargo.toml
 │   └── tauri.conf.json
 ├── selinux_checker/     # Standalone split-SELinux policy checker crate

@@ -14,7 +14,6 @@ use tauri::Manager;
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
@@ -47,9 +46,14 @@ pub fn run() {
             commands::pack_section,
             commands::list_project_sections,
             commands::list_section_dir,
-            commands::list_folders,
+            commands::list_picker_entries,
+            commands::picker_places,
             commands::read_text_file,
             commands::write_text_file,
+            commands::read_hex_file,
+            commands::write_hex_file,
+            commands::apk_read_hex,
+            commands::apk_write_hex,
             commands::read_resource_table,
             commands::write_resource_table,
             commands::list_image_files,

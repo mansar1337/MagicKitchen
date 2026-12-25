@@ -20,6 +20,26 @@
       "file": "coloros17-engineer-hal.zip",
       "bundled": true,
       "added_at": ""
+    },
+    {
+      "id": "flyme-12-7-debloat",
+      "name": "Flyme 12.7 Debloat",
+      "description": "Removes 31 preinstalled Flyme 12.7 apps and custom content from product and system, including App Center, MzStore, Browser, Flyme Music and other bundled services.",
+      "version": "12.7",
+      "author": "",
+      "file": "flyme-12-7-debloat.zip",
+      "bundled": true,
+      "added_at": ""
+    },
+    {
+      "id": "flyme-aux-hal",
+      "name": "Flyme AUX Hal",
+      "description": "Flyme Meizu sensor AUX HIDL HAL (vendor.meizu.sensor_aux@1.0) service, init script, VINTF manifest and libraries extracted from the Flyme vendor partition.",
+      "version": "",
+      "author": "",
+      "file": "flyme-aux-hal.zip",
+      "bundled": true,
+      "added_at": ""
     }
   ],
   "dismissed": []

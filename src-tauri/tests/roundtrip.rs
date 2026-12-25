@@ -72,7 +72,6 @@ fn pack_fixture(format: ImageFormat, tag: &str) {
             fs_config: Some(f.fs_config.clone()),
             file_contexts: Some(f.file_contexts.clone()),
             timestamp: Some(0),
-            compress_erofs: true,
             ..Default::default()
         },
         &mut |_, _| {},

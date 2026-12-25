@@ -2,7 +2,6 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { open as tauriOpen } from '@tauri-apps/plugin-dialog';
 
 // ─── Safe invoke wrapper ─────────────────────────────────────────────────
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -107,25 +106,109 @@ async function pickDirectory(title: string, defaultPath?: string): Promise<strin
 }
 
 async function openDialog(options?: Record<string, unknown>): Promise<string | string[] | null> {
-  if (isTauri) {
-    return tauriOpen(options as any);
+  if (!isTauri) {
+    // Browser fallback for `npm run dev` without the desktop shell.
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = '.img';
+    return new Promise((resolve) => {
+      input.onchange = () => {
+        if (input.files) {
+          const files = Array.from(input.files).map(f => f.name);
+          resolve(files);
+        } else {
+          resolve(null);
+        }
+      };
+      input.click();
+    });
   }
-  // Browser fallback
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.multiple = true;
-  input.accept = '.img';
-  return new Promise((resolve) => {
-    input.onchange = () => {
-      if (input.files) {
-        const files = Array.from(input.files).map(f => f.name);
-        resolve(files);
-      } else {
-        resolve(null);
-      }
-    };
-    input.click();
+
+  const opts = (options || {}) as any;
+  if (opts.directory) {
+    return openFolderPicker(
+      String(opts.title || 'Choose folder'),
+      String(opts.defaultPath || state.kitchenPath || '/'),
+    );
+  }
+
+  const filters = Array.isArray(opts.filters) ? opts.filters : [];
+  const extensions: string[] = [];
+  for (const filter of filters) {
+    if (!Array.isArray(filter?.extensions)) continue;
+    for (const ext of filter.extensions) {
+      const value = String(ext || '').trim();
+      if (value) extensions.push(value);
+    }
+  }
+  return openFilePicker({
+    title: typeof opts.title === 'string' ? opts.title : 'Choose file',
+    multiple: !!opts.multiple,
+    extensions,
+    defaultPath: typeof opts.defaultPath === 'string' ? opts.defaultPath : undefined,
   });
+}
+
+// ─── Собственные окна сообщений и подтверждений ─────────────────────
+interface MessageDialogOptions {
+  title?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+
+function closeMessageDialog(result: boolean) {
+  if (!messageDialogResolve) return;
+  els.modalMessage?.classList.remove('active');
+  const resolve = messageDialogResolve;
+  messageDialogResolve = null;
+  resolve(result);
+}
+
+function showMessageDialog(
+  message: string,
+  options: MessageDialogOptions,
+  mode: 'alert' | 'confirm',
+): Promise<boolean> {
+  if (messageDialogResolve) {
+    const previous = messageDialogResolve;
+    messageDialogResolve = null;
+    previous(false);
+  }
+
+  const title = options.title || (mode === 'confirm' ? 'Confirm' : 'Notice');
+  const confirmLabel = options.confirmLabel || (mode === 'confirm' ? 'Confirm' : 'OK');
+  const cancelLabel = options.cancelLabel || 'Cancel';
+  const cancelBtn = els.btnMessageCancel as HTMLButtonElement;
+  const confirmBtn = els.btnMessageConfirm as HTMLButtonElement;
+
+  els.messageTitle!.textContent = title;
+  els.messageBody!.textContent = message;
+  cancelBtn.textContent = cancelLabel;
+  cancelBtn.classList.toggle('hidden', mode === 'alert');
+  confirmBtn.textContent = confirmLabel;
+  confirmBtn.classList.toggle('btn-accent', !options.danger);
+  confirmBtn.classList.toggle('btn-danger', !!options.danger);
+  els.modalMessage!.classList.add('active');
+
+  window.setTimeout(() => {
+    if (!els.modalMessage?.classList.contains('active')) return;
+    (options.danger ? cancelBtn : confirmBtn).focus();
+  }, 0);
+
+  return new Promise((resolve) => {
+    messageDialogResolve = resolve;
+  });
+}
+
+function uiAlert(message: string, title = 'Notice'): Promise<void> {
+  return showMessageDialog(String(message), { title, confirmLabel: 'OK' }, 'alert')
+    .then(() => undefined);
+}
+
+function uiConfirm(message: string, options: MessageDialogOptions = {}): Promise<boolean> {
+  return showMessageDialog(String(message), options, 'confirm');
 }
 
 // ─── State ────────────────────────────────────────────────────────────
@@ -169,6 +252,72 @@ interface FindState {
   matches: number[];
   /// Индекс текущего совпадения в `matches`, -1 когда совпадений нет.
   current: number;
+}
+
+type HexTarget =
+  | { kind: 'disk'; path: string }
+  | { kind: 'apk'; path: string; entry: string };
+
+interface HexEdit {
+  index: number;
+  before: number;
+  after: number;
+  time: number;
+}
+
+interface HexSearchState {
+  mode: 'hex' | 'text';
+  query: string;
+  matches: number[];
+  current: number;
+  searched: boolean;
+}
+
+/// Состояние HEX-редактора. Байты лежат в `Uint8Array`, а `modified`
+/// хранит только реально изменённые смещения: сравнивать весь файл на
+/// каждое нажатие клавиши было бы дорого даже для 16 МиБ.
+interface HexState {
+  open: boolean;
+  target: HexTarget | null;
+  name: string;
+  path: string;
+  bytes: Uint8Array;
+  original: Uint8Array;
+  modified: Set<number>;
+  cursor: number;
+  anchor: number;
+  mode: 'hex' | 'ascii';
+  nibble: 0 | 1;
+  undo: HexEdit[];
+  redo: HexEdit[];
+  note: string;
+  noteError: boolean;
+  loading: boolean;
+  saving: boolean;
+  search: HexSearchState;
+}
+
+function emptyHexState(): HexState {
+  return {
+    open: false,
+    target: null,
+    name: '',
+    path: '',
+    bytes: new Uint8Array(0),
+    original: new Uint8Array(0),
+    modified: new Set<number>(),
+    cursor: 0,
+    anchor: 0,
+    mode: 'hex',
+    nibble: 0,
+    undo: [],
+    redo: [],
+    note: '',
+    noteError: false,
+    loading: false,
+    saving: false,
+    search: { mode: 'hex', query: '', matches: [], current: -1, searched: false },
+  };
 }
 
 /// Запись в библиотеке плагинов и результат применения к выбранному проекту.
@@ -458,6 +607,8 @@ let state = {
   images: [] as any[],
   /// Пути образов, выбранных для пакетной распаковки в списке Images.
   imageSelection: new Set<string>(),
+  /// Имена распакованных разделов, выбранных для пакетной упаковки.
+  sectionSelection: new Set<string>(),
   currentProject: null as any,
   selectedImage: null as any,
   superPack: {
@@ -504,6 +655,7 @@ let state = {
     noteError: false,
     xml: null,
   } as EditorState,
+  hex: emptyHexState(),
   resources: emptyResourceState(),
   find: {
     open: false,
@@ -525,9 +677,24 @@ let state = {
 
 let pendingDeleteProject: string | null = null;
 let pendingDeleteSection: any = null;
-let folderPickerPath = '';
-let folderPickerResolve: ((path: string | null) => void) | null = null;
-let folderPickerSeq = 0;
+let pickerMode: PickerMode = 'file';
+let pickerMultiple = false;
+let pickerExtensions: string[] = [];
+let pickerPath = '';
+let pickerParent = '';
+let pickerEntries: PickerEntry[] = [];
+let pickerSelected = new Set<string>();
+let pickerBusy = false;
+let pickerSeq = 0;
+let pickerResolve: ((result: string | string[] | null) => void) | null = null;
+let pickerPlaces: PickerPlace[] = [];
+let pickerPlacesKey = '';
+let pickerSearch = '';
+let pickerFallbackPath = '';
+let pickerFallbackTried = false;
+let pickerCrumbPaths: Array<{ name: string; path: string }> = [];
+let messageDialogResolve: ((result: boolean) => void) | null = null;
+let messageDialogConfirmLabel = 'OK';
 let superPackSeq = 0;
 let superInfoSeq = 0;
 let superInfoCopyTimer: number | null = null;
@@ -628,12 +795,25 @@ const els: Record<string, HTMLElement | null> = {
   deleteSectionPath: document.getElementById('delete-section-path'),
   btnCancelDeleteSection: document.getElementById('btn-cancel-delete-section'),
   btnConfirmDeleteSection: document.getElementById('btn-confirm-delete-section'),
-  modalFolderPicker: document.getElementById('modal-folder-picker'),
-  folderPickerTitle: document.getElementById('folder-picker-title'),
-  folderPickerPath: document.getElementById('folder-picker-path'),
-  folderPickerList: document.getElementById('folder-picker-list'),
-  btnCancelFolderPicker: document.getElementById('btn-cancel-folder-picker'),
-  btnConfirmFolderPicker: document.getElementById('btn-confirm-folder-picker'),
+  modalPicker: document.getElementById('modal-picker'),
+  pickerHeadIcon: document.getElementById('picker-head-icon'),
+  pickerTitle: document.getElementById('picker-title'),
+  pickerSubtitle: document.getElementById('picker-subtitle'),
+  btnPickerClose: document.getElementById('btn-picker-close'),
+  pickerPlaces: document.getElementById('picker-places'),
+  btnPickerUp: document.getElementById('btn-picker-up'),
+  pickerCrumbs: document.getElementById('picker-crumbs'),
+  pickerSearch: document.getElementById('picker-search'),
+  pickerFilter: document.getElementById('picker-filter'),
+  pickerList: document.getElementById('picker-list'),
+  pickerSelection: document.getElementById('picker-selection'),
+  btnPickerCancel: document.getElementById('btn-picker-cancel'),
+  btnPickerConfirm: document.getElementById('btn-picker-confirm'),
+  modalMessage: document.getElementById('modal-message'),
+  messageTitle: document.getElementById('message-title'),
+  messageBody: document.getElementById('message-body'),
+  btnMessageCancel: document.getElementById('btn-message-cancel'),
+  btnMessageConfirm: document.getElementById('btn-message-confirm'),
   modalImageDetails: document.getElementById('modal-image-details'),
   modalImageTitle: document.getElementById('modal-image-title'),
   modalImageInfo: document.getElementById('modal-image-info'),
@@ -666,22 +846,35 @@ const els: Record<string, HTMLElement | null> = {
   btnSuperInfoClose: document.getElementById('btn-super-info-close'),
   btnSuperInfoCopy: document.getElementById('btn-super-info-copy'),
   modalPack: document.getElementById('modal-pack'),
+  packModalTitle: document.getElementById('pack-modal-title'),
+  packSingleInfo: document.getElementById('pack-single-info'),
+  packBatchWrap: document.getElementById('pack-batch-wrap'),
+  packBatchList: document.getElementById('pack-batch-list'),
+  packOutputField: document.getElementById('pack-output-field'),
   packSectionName: document.getElementById('pack-section-name'),
   packSectionInfo: document.getElementById('pack-section-info'),
   packOutput: document.getElementById('pack-output'),
   packFormat: document.getElementById('pack-format'),
-  packUseFsConfig: document.getElementById('pack-use-fs-config'),
-  packCompress: document.getElementById('pack-compress'),
-  packCompressRow: document.getElementById('pack-compress-row'),
+  packFormatTrigger: document.getElementById('pack-format-trigger'),
+  packFormatValue: document.getElementById('pack-format-value'),
+  packFormatMenu: document.getElementById('pack-format-menu'),
   packCompressLevelRow: document.getElementById('pack-compress-level-row'),
   packCompressLevel: document.getElementById('pack-compress-level'),
   packCompressLevelValue: document.getElementById('pack-compress-level-value'),
+  packConfirmLabel: document.getElementById('pack-confirm-label'),
   btnCancelPack: document.getElementById('btn-cancel-pack'),
   btnConfirmPack: document.getElementById('btn-confirm-pack'),
   sectionsListWrap: document.getElementById('sections-list-wrap'),
   sectionsList: document.getElementById('sections-list'),
   sectionCount: document.getElementById('section-count'),
+  sectionsSelectionTools: document.getElementById('sections-selection-tools'),
+  sectionsSelectionCount: document.getElementById('sections-selection-count'),
+  btnSelectAllSections: document.getElementById('btn-select-all-sections'),
+  btnPackSelectedSections: document.getElementById('btn-pack-selected-sections'),
+  packSelectedSectionsLabel: document.getElementById('pack-selected-sections-label'),
   payloadPanel: document.getElementById('payload-panel'),
+  payloadDeleteRow: document.getElementById('payload-delete-row'),
+  payloadDeleteAfterUnpack: document.getElementById('payload-delete-after-unpack'),
   partitionList: document.getElementById('partition-list'),
   partitionCount: document.getElementById('partition-count'),
   partitionSearch: document.getElementById('partition-search'),
@@ -788,6 +981,27 @@ const els: Record<string, HTMLElement | null> = {
   findPrev: document.getElementById('editor-find-prev'),
   findNext: document.getElementById('editor-find-next'),
   findClose: document.getElementById('editor-find-close'),
+  explorerContextMenu: document.getElementById('explorer-context-menu'),
+  explorerContextHex: document.getElementById('explorer-context-hex'),
+  hexOverlay: document.getElementById('hex-overlay'),
+  hexName: document.getElementById('hex-name'),
+  hexPath: document.getElementById('hex-path'),
+  hexCaret: document.getElementById('hex-caret'),
+  hexState: document.getElementById('hex-state'),
+  hexClose: document.getElementById('hex-close'),
+  hexGoto: document.getElementById('hex-goto'),
+  hexSearchMode: document.getElementById('hex-search-mode'),
+  hexSearchInput: document.getElementById('hex-search-input'),
+  hexSearchCount: document.getElementById('hex-search-count'),
+  hexViewport: document.getElementById('hex-viewport'),
+  hexColumns: document.getElementById('hex-columns'),
+  hexSpacer: document.getElementById('hex-spacer'),
+  hexRows: document.getElementById('hex-rows'),
+  hexEmpty: document.getElementById('hex-empty'),
+  hexNote: document.getElementById('hex-note'),
+  hexRevert: document.getElementById('hex-revert'),
+  hexOpen: document.getElementById('hex-open'),
+  hexSave: document.getElementById('hex-save'),
   explorerBuild: document.getElementById('explorer-build'),
   explorerDex: document.getElementById('explorer-dex'),
   modalApkDex: document.getElementById('modal-apk-dex'),
@@ -870,17 +1084,52 @@ async function loadSections() {
   renderSections();
 }
 
+function updateSectionSelectionUi() {
+  const sections = state.sections;
+  const selectable = sections.filter((section: any) => !!section?.name);
+  const selectedCount = selectable.filter((section: any) => state.sectionSelection.has(String(section.name))).length;
+
+  els.sectionsSelectionTools?.classList.toggle('hidden', sections.length === 0);
+
+  if (els.sectionsSelectionCount) {
+    els.sectionsSelectionCount.textContent = selectedCount > 0 ? `${selectedCount} selected` : '';
+    els.sectionsSelectionCount.classList.toggle('hidden', selectedCount === 0);
+  }
+
+  const selectAll = els.btnSelectAllSections as HTMLButtonElement | null;
+  if (selectAll) {
+    selectAll.disabled = selectable.length === 0;
+    const allSelected = selectable.length > 0 && selectedCount === selectable.length;
+    selectAll.textContent = allSelected ? 'Deselect all' : 'Select all';
+  }
+
+  const pack = els.btnPackSelectedSections as HTMLButtonElement | null;
+  if (pack) pack.disabled = selectedCount === 0;
+  if (els.packSelectedSectionsLabel) {
+    els.packSelectedSectionsLabel.textContent = selectedCount > 0
+      ? `Pack selected (${selectedCount})`
+      : 'Pack selected';
+  }
+}
+
 function renderSections() {
   const sections = state.sections;
+  const validNames = new Set(sections.map((s: any) => String(s.name || '')));
+  for (const selected of Array.from(state.sectionSelection)) {
+    if (!validNames.has(selected)) state.sectionSelection.delete(selected);
+  }
   els.sectionCount!.textContent = `${sections.length}`;
 
   if (sections.length === 0) {
     els.sectionsListWrap!.classList.add('hidden');
+    updateSectionSelectionUi();
     return;
   }
   els.sectionsListWrap!.classList.remove('hidden');
+  updateSectionSelectionUi();
 
   els.sectionsList!.innerHTML = sections.map((s: any) => {
+    const selected = state.sectionSelection.has(String(s.name));
     const badges = [
       s.sourceFormat ? s.sourceFormat : 'no image',
       `${s.files} files`,
@@ -890,7 +1139,16 @@ function renderSections() {
     if (s.hasFileContexts) badges.push('file_contexts');
 
     return `
-    <div class="image-item" data-name="${escapeHtml(s.name)}">
+    <div class="image-item${selected ? ' selected' : ''}" data-name="${escapeHtml(s.name)}">
+      <label class="image-select" title="Select for packing">
+        <input
+          type="checkbox"
+          class="image-select-checkbox section-select-checkbox"
+          data-section-select="${withTaskAttr(String(s.name))}"
+          ${selected ? 'checked' : ''}
+          aria-label="${withTaskAttr(`Select ${s.name}`)}"
+        />
+      </label>
       <div class="image-item-icon">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
           <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
@@ -926,6 +1184,18 @@ function renderSections() {
   `;
   }).join('');
 
+  els.sectionsList!.querySelectorAll<HTMLInputElement>('.section-select-checkbox').forEach((box) => {
+    box.addEventListener('click', (e) => e.stopPropagation());
+    box.addEventListener('change', () => {
+      const name = box.dataset.sectionSelect || '';
+      if (!name) return;
+      if (box.checked) state.sectionSelection.add(name);
+      else state.sectionSelection.delete(name);
+      box.closest('.image-item')?.classList.toggle('selected', box.checked);
+      updateSectionSelectionUi();
+    });
+  });
+
   els.sectionsList!.querySelectorAll('.image-item').forEach((item) => {
     const name = (item as HTMLElement).dataset.name!;
     const section = state.sections.find((s: any) => s.name === name);
@@ -946,42 +1216,156 @@ function renderSections() {
   });
 }
 
-function openPackDialog(section: any) {
-  if (!section) return;
+let packTargets: any[] = [];
+let packFormatOpenOption = -1;
 
-  // По умолчанию собираем в тот же формат, из которого раздел распакован.
-  const format = section.sourceFormat || 'ext4';
-  const supported = ['ext4', 'sparse', 'erofs'].includes(format) ? format : 'ext4';
+const PACK_FORMAT_LABELS: Record<string, string> = {
+  ext4: 'ext4',
+  sparse: 'Android sparse (ext4)',
+  erofs: 'EROFS',
+};
 
-  els.packSectionName!.textContent = section.name;
-  els.packSectionInfo!.textContent = `${section.files} files · ${formatSize(section.size)}`;
-  (els.packOutput as HTMLInputElement).value = `${section.name}.img`;
-  (els.packFormat as HTMLSelectElement).value = supported;
-  // Галочка восстановления метаданных всегда включена по умолчанию.
-  (els.packUseFsConfig as HTMLInputElement).checked = true;
-  (els.packCompress as HTMLInputElement).checked = true;
+function getPackFormat(): string {
+  return els.packFormat?.dataset.value || 'ext4';
+}
+
+function setPackFormat(format: string) {
+  const value = PACK_FORMAT_LABELS[format] ? format : 'ext4';
+  if (els.packFormat) els.packFormat.dataset.value = value;
+  if (els.packFormatValue) els.packFormatValue.textContent = PACK_FORMAT_LABELS[value];
+  els.packFormatMenu?.querySelectorAll<HTMLButtonElement>('.custom-select-option').forEach((option) => {
+    const selected = option.dataset.value === value;
+    option.classList.toggle('selected', selected);
+    option.setAttribute('aria-selected', selected ? 'true' : 'false');
+  });
   updatePackCompressionUi();
+}
+
+function setPackFormatFocus(index: number, scroll = true) {
+  const menu = els.packFormatMenu;
+  if (!menu) return;
+  const options = Array.from(menu.querySelectorAll<HTMLButtonElement>('.custom-select-option'));
+  if (options.length === 0) return;
+  packFormatOpenOption = (index + options.length) % options.length;
+  options.forEach((option, i) => option.classList.toggle('focused', i === packFormatOpenOption));
+  if (scroll) options[packFormatOpenOption]?.scrollIntoView({ block: 'nearest' });
+}
+
+function openPackFormatMenu() {
+  const root = els.packFormat;
+  const trigger = els.packFormatTrigger;
+  const menu = els.packFormatMenu;
+  if (!root || !trigger || !menu) return;
+  root.classList.add('open');
+  trigger.setAttribute('aria-expanded', 'true');
+  const options = Array.from(menu.querySelectorAll<HTMLButtonElement>('.custom-select-option'));
+  const selected = options.findIndex((option) => option.dataset.value === getPackFormat());
+  setPackFormatFocus(selected >= 0 ? selected : 0, false);
+  root.classList.remove('open-up');
+  const rect = menu.getBoundingClientRect();
+  if (rect.bottom > window.innerHeight - 12 && rect.top > rect.height + 24) {
+    root.classList.add('open-up');
+  }
+  options[packFormatOpenOption]?.scrollIntoView({ block: 'nearest' });
+}
+
+function closePackFormatMenu(returnFocus = false) {
+  const root = els.packFormat;
+  if (!root?.classList.contains('open')) return;
+  root.classList.remove('open', 'open-up');
+  els.packFormatTrigger?.setAttribute('aria-expanded', 'false');
+  els.packFormatMenu?.querySelectorAll('.custom-select-option.focused').forEach((option) => {
+    option.classList.remove('focused');
+  });
+  packFormatOpenOption = -1;
+  if (returnFocus) els.packFormatTrigger?.focus();
+}
+
+function selectPackFormat(value: string) {
+  setPackFormat(value);
+  closePackFormatMenu(true);
+}
+
+function openPackDialog(target: any | any[]) {
+  const sections = (Array.isArray(target) ? target : [target]).filter(Boolean);
+  if (sections.length === 0) return;
+  packTargets = sections;
+  const batch = sections.length > 1;
+
+  // По умолчанию собираем в тот же формат, из которого разделы распакованы;
+  // если форматы разные, берём ext4 как общий вариант.
+  const supported = ['ext4', 'sparse', 'erofs'];
+  const formats = sections.map((section: any) => {
+    const format = section.sourceFormat || 'ext4';
+    return supported.includes(format) ? format : 'ext4';
+  });
+  const format = formats.every((value: string) => value === formats[0]) ? formats[0] : 'ext4';
+
+  els.packModalTitle!.textContent = batch ? `Pack ${sections.length} sections` : 'Pack section';
+  els.packSingleInfo!.classList.toggle('hidden', batch);
+  els.packBatchWrap!.classList.toggle('hidden', !batch);
+  els.packOutputField!.classList.toggle('hidden', batch);
+
+  if (batch) {
+    els.packBatchList!.innerHTML = sections.map((section: any) => `
+      <div class="pack-batch-row">
+        <span class="pack-batch-name">${escapeHtml(String(section.name || ''))}</span>
+        <span class="pack-batch-output">${escapeHtml(String(section.name || ''))}.img</span>
+      </div>
+    `).join('');
+    if (els.packConfirmLabel) els.packConfirmLabel.textContent = `Pack ${sections.length} sections`;
+  } else {
+    const section = sections[0];
+    els.packSectionName!.textContent = section.name;
+    els.packSectionInfo!.textContent = `${section.files} files · ${formatSize(section.size)}`;
+    (els.packOutput as HTMLInputElement).value = `${section.name}.img`;
+    if (els.packConfirmLabel) els.packConfirmLabel.textContent = 'Pack';
+  }
+
+  closePackFormatMenu();
+  setPackFormat(format);
 
   els.modalPack!.classList.add('active');
 }
 
+let packSliderSpringTimer: number | null = null;
+
+function triggerPackSliderSpring() {
+  const slider = els.packCompressLevel as HTMLInputElement | null;
+  if (!slider || slider.disabled) return;
+  const badge = els.packCompressLevelValue;
+  slider.classList.remove('is-springing');
+  void slider.offsetWidth;
+  slider.classList.add('is-springing');
+  if (badge) {
+    badge.classList.remove('bump');
+    void badge.offsetWidth;
+    badge.classList.add('bump');
+  }
+  if (packSliderSpringTimer !== null) window.clearTimeout(packSliderSpringTimer);
+  packSliderSpringTimer = window.setTimeout(() => {
+    slider.classList.remove('is-springing');
+    badge?.classList.remove('bump');
+    packSliderSpringTimer = null;
+  }, 500);
+}
+
 function updatePackCompressionUi() {
-  const format = (els.packFormat as HTMLSelectElement).value;
+  const format = getPackFormat();
   const isErofs = format === 'erofs';
-  const compress = (els.packCompress as HTMLInputElement).checked;
   const level = els.packCompressLevel as HTMLInputElement | null;
 
-  els.packCompressRow!.classList.toggle('hidden', !isErofs);
+  // EROFS всегда сжимается lz4hc — пользователь выбирает только уровень.
   els.packCompressLevelRow!.classList.toggle('hidden', !isErofs);
-  els.packCompressLevelRow!.classList.toggle('is-disabled', !compress);
 
   if (level) {
     const value = Number(level.value);
     const min = Number(level.min || 0);
     const max = Number(level.max || 12);
     const fill = max > min ? ((value - min) / (max - min)) * 100 : 0;
-    level.style.setProperty('--slider-fill', `${fill}%`);
-    level.disabled = !isErofs || !compress;
+    const control = level.closest('.pack-slider-control') as HTMLElement | null;
+    control?.style.setProperty('--slider-fill', `${fill}%`);
+    level.disabled = !isErofs;
     if (els.packCompressLevelValue) {
       els.packCompressLevelValue.textContent = String(value);
     }
@@ -989,22 +1373,27 @@ function updatePackCompressionUi() {
 }
 
 async function packSection() {
-  const sectionName = els.packSectionName!.textContent;
-  const output = (els.packOutput as HTMLInputElement).value.trim();
-  const format = (els.packFormat as HTMLSelectElement).value;
-  const useFsConfig = (els.packUseFsConfig as HTMLInputElement).checked;
-  const compress = (els.packCompress as HTMLInputElement).checked;
-  const compressionLevel = format === 'erofs' && compress
+  const format = getPackFormat();
+  const compressionLevel = format === 'erofs'
     ? Number((els.packCompressLevel as HTMLInputElement).value)
     : null;
+  const targets = packTargets.slice();
+  if (targets.length === 0) return;
 
-  if (!output) {
-    alert('Enter an output image name');
-    return;
+  let jobs: Array<{ section: any; output: string }> = [];
+  if (targets.length === 1) {
+    const output = (els.packOutput as HTMLInputElement).value.trim();
+    if (!output) {
+      await uiAlert('Enter an output image name', 'Pack section');
+      return;
+    }
+    jobs = [{ section: targets[0], output }];
+  } else {
+    jobs = targets.map((section: any) => ({
+      section,
+      output: `${section.name}.img`,
+    }));
   }
-
-  const section = state.sections.find((s: any) => s.name === sectionName);
-  if (!section) return;
 
   const button = els.btnConfirmPack as HTMLButtonElement;
 
@@ -1012,25 +1401,47 @@ async function packSection() {
   els.modalPack!.classList.remove('active');
   showProgress(true);
 
+  const failures: string[] = [];
+  const succeeded: string[] = [];
+
   try {
-    await invoke('pack_section', {
-      inputDir: section.path,
-      outputName: output,
-      format,
-      useFsConfig,
-      compress,
-      compressionLevel,
-    });
+    for (let index = 0; index < jobs.length; index++) {
+      const { section, output } = jobs[index];
+      if (jobs.length > 1) setProgressLabel(`Packing ${index + 1}/${jobs.length}: ${output}`);
+      try {
+        await invoke('pack_section', {
+          inputDir: section.path,
+          outputName: output,
+          format,
+          compressionLevel,
+        });
+        succeeded.push(String(section.name));
+      } catch (err) {
+        if (isCancelledError(err)) break;
+        console.error(`Failed to pack ${output}:`, err);
+        failures.push(`${output}: ${errorText(err)}`);
+      }
+    }
 
     hideProgress();
     await loadImages();
     await loadSections();
+
+    if (jobs.length > 1) {
+      for (const name of succeeded) state.sectionSelection.delete(name);
+      updateSectionSelectionUi();
+    }
+
+    if (failures.length > 0) {
+      await uiAlert(`Some sections could not be packed:\n\n${failures.join('\n')}`, 'Pack failed');
+    }
   } catch (err) {
     hideProgress();
     console.error('Failed to pack:', err);
     alertError(err);
   } finally {
     button.disabled = false;
+    packTargets = [];
   }
 }
 
@@ -1203,7 +1614,7 @@ function updateSuperPackInfoNote() {
 async function openSuperPackDialog() {
   const project = state.currentProject;
   if (!project) {
-    alert('Open a project first');
+    await uiAlert('Open a project first');
     return;
   }
 
@@ -1660,7 +2071,7 @@ async function copySuperInfoDump() {
     }
   } catch (err) {
     console.error('Failed to copy Super dump:', err);
-    alert('Could not copy lpdump output to the clipboard');
+    await uiAlert('Could not copy lpdump output to the clipboard');
   }
 }
 
@@ -1958,13 +2369,13 @@ async function extractSelectedFiles() {
 
   const output = (els.extractOutput as HTMLInputElement).value.trim();
   if (!output) {
-    alert('Enter an output folder');
+    await uiAlert('Enter an output folder');
     return;
   }
 
   const paths = Array.from(state.selectedFiles);
   if (paths.length === 0) {
-    alert('Select at least one file');
+    await uiAlert('Select at least one file');
     return;
   }
 
@@ -1987,7 +2398,7 @@ async function extractSelectedFiles() {
     const missing: string[] = result?.missing || [];
     if (missing.length > 0) {
       const shown = missing.slice(0, 10).join('\n');
-      alert(
+      await uiAlert(
         `Extracted ${result.extracted} files.\n\nNot found in the image:\n${shown}` +
           (missing.length > 10 ? `\n…and ${missing.length - 10} more` : ''),
       );
@@ -2167,7 +2578,7 @@ function renderPlugins() {
           <path d="M12 8.5v7M8.5 11v3M15.5 11v3"/>
         </svg>
         <div class="empty-state-title">No plugins in the library</div>
-        <div class="empty-state-desc">Add a zip overlay with section folders like odm/ or vendor/ and optional fs_config / file_contexts sidecars.</div>
+        <div class="empty-state-desc">Add a zip overlay with section folders like odm/ or vendor/, optional fs_config / file_contexts sidecars, or delete paths in plugin.json.</div>
       </div>
     `;
     return;
@@ -2192,6 +2603,25 @@ function renderPlugins() {
     if (plugin.author) fileParts.push(String(plugin.author));
     if (Number(plugin.totalBytes) > 0) {
       fileParts.push(`${formatSize(Number(plugin.totalBytes))} unpacked`);
+    }
+    const fileCount = Number(plugin.fileCount || 0);
+    const deleteCount = Number(plugin.deleteCount || 0);
+    const fsConfigEntries = Number(plugin.fsConfigEntries || 0);
+    const fileContextEntries = Number(plugin.fileContextEntries || 0);
+    const metaChips = [
+      `<span class="plugin-chip">Sections <strong>${escapeHtml(sections.join(', ') || '—')}</strong></span>`,
+    ];
+    if (fileCount > 0) {
+      metaChips.push(`<span class="plugin-chip"><strong>${fileCount.toLocaleString('en-US')}</strong> file${fileCount === 1 ? '' : 's'}</span>`);
+    }
+    if (deleteCount > 0) {
+      metaChips.push(`<span class="plugin-chip"><strong>${deleteCount.toLocaleString('en-US')}</strong> delete target${deleteCount === 1 ? '' : 's'}</span>`);
+    }
+    if (fsConfigEntries > 0) {
+      metaChips.push(`<span class="plugin-chip"><strong>${fsConfigEntries.toLocaleString('en-US')}</strong> fs_config</span>`);
+    }
+    if (fileContextEntries > 0) {
+      metaChips.push(`<span class="plugin-chip"><strong>${fileContextEntries.toLocaleString('en-US')}</strong> file_contexts</span>`);
     }
 
     const appliedWhen = formatPluginDate(plugin.appliedAt);
@@ -2244,10 +2674,7 @@ function renderPlugins() {
         </div>
         ${description ? `<p class="plugin-desc">${escapeHtml(description)}</p>` : ''}
         <div class="plugin-meta">
-          <span class="plugin-chip">Sections <strong>${escapeHtml(sections.join(', ') || '—')}</strong></span>
-          <span class="plugin-chip"><strong>${Number(plugin.fileCount || 0).toLocaleString('en-US')}</strong> files</span>
-          <span class="plugin-chip"><strong>${Number(plugin.fsConfigEntries || 0).toLocaleString('en-US')}</strong> fs_config</span>
-          <span class="plugin-chip"><strong>${Number(plugin.fileContextEntries || 0).toLocaleString('en-US')}</strong> file_contexts</span>
+          ${metaChips.join('')}
         </div>
         <div class="plugin-footer">
           <div class="${statusClass}">${escapeHtml(status)}</div>
@@ -2303,7 +2730,7 @@ async function enterPluginsView() {
 
 async function importPlugin() {
   if (!isTauri) {
-    alert('Adding plugins is available in the desktop app.');
+    await uiAlert('Adding plugins is available in the desktop app.');
     return;
   }
   if (state.plugins.busy) return;
@@ -2349,13 +2776,30 @@ async function applySelectedPlugin(pluginId: string) {
   const plugin = state.plugins.list.find((item: any) => item.id === pluginId);
   if (!plugin || !projectName || state.plugins.busy) return;
   const sections = Array.isArray(plugin.sections) ? plugin.sections.join(', ') : '';
+  const fileCount = Number(plugin.fileCount || 0);
+  const deleteCount = Number(plugin.deleteCount || 0);
+  const metadataCount =
+    Number(plugin.fsConfigEntries || 0) + Number(plugin.fileContextEntries || 0);
+  const actions: string[] = [];
+  if (fileCount > 0) {
+    actions.push(`Files in ${sections || 'the matching sections'} will be added or replaced`);
+  }
+  if (deleteCount > 0) {
+    actions.push(
+      `${deleteCount} selected path${deleteCount === 1 ? '' : 's'} will be moved to a plugin backup`,
+    );
+  }
+  if (metadataCount > 0) {
+    actions.push('fs_config / file_contexts metadata will be merged');
+  }
+  if (actions.length === 0) actions.push('The plugin metadata will be applied');
   if (
-    !confirm(
+    !(await uiConfirm(
       `Apply "${plugin.name}" to project "${projectName}"?\n\n` +
-        `Files in ${sections || 'the matching sections'} will be added or replaced, ` +
-        'and the fs_config / file_contexts metadata will be merged.\n\n' +
+        `${actions.join('; ')}.\n\n` +
         'You can remove the plugin later to restore the previous files.',
-    )
+      { title: 'Apply plugin', confirmLabel: 'Apply' },
+    ))
   ) {
     return;
   }
@@ -2371,13 +2815,28 @@ async function applySelectedPlugin(pluginId: string) {
     await refreshPlugins();
     const added = Number(result?.filesAdded || 0);
     const replaced = Number(result?.filesReplaced || 0);
+    const deleted = Number(result?.pathsDeleted || 0);
+    const missing = Number(result?.pathsMissing || 0);
     const fsEntries = Number(result?.fsConfigEntries || 0);
     const contextEntries = Number(result?.fileContextEntries || 0);
+    const summary: string[] = [];
+    if (added || replaced) {
+      summary.push(`${added} file${added === 1 ? '' : 's'} added, ${replaced} replaced`);
+    }
+    if (deleted || missing) {
+      const parts: string[] = [];
+      if (deleted) parts.push(`${deleted} path${deleted === 1 ? '' : 's'} deleted`);
+      if (missing) parts.push(`${missing} path${missing === 1 ? '' : 's'} not present`);
+      summary.push(parts.join(', '));
+    }
+    if (fsEntries || contextEntries) {
+      summary.push(
+        `merged ${fsEntries} fs_config and ${contextEntries} file_contexts entries`,
+      );
+    }
+    if (summary.length === 0) summary.push('no changes');
     state.plugins.note = {
-      text:
-        `Applied "${result?.name || plugin.name}" to ${projectName}: ` +
-        `${added} file${added === 1 ? '' : 's'} added, ${replaced} replaced; ` +
-        `merged ${fsEntries} fs_config and ${contextEntries} file_contexts entries.`,
+      text: `Applied "${result?.name || plugin.name}" to ${projectName}: ${summary.join('; ')}.`,
       error: false,
     };
     renderPlugins();
@@ -2405,10 +2864,11 @@ async function unapplySelectedPlugin(pluginId: string) {
   const plugin = state.plugins.list.find((item: any) => item.id === pluginId);
   if (!plugin || !projectName || state.plugins.busy) return;
   if (
-    !confirm(
+    !(await uiConfirm(
       `Remove "${plugin.name}" from project "${projectName}"?\n\n` +
-        'Files added by the plugin will be deleted and replaced files restored from its backup.',
-    )
+        'Files added by the plugin will be deleted; replaced files and deleted paths will be restored from its backup.',
+      { title: 'Remove plugin', confirmLabel: 'Remove', danger: true },
+    ))
   ) {
     return;
   }
@@ -2424,10 +2884,16 @@ async function unapplySelectedPlugin(pluginId: string) {
     await refreshPlugins();
     const removed = Number(result?.filesRemoved || 0);
     const restored = Number(result?.filesRestored || 0);
+    const pathsRestored = Number(result?.pathsRestored || 0);
+    const summary: string[] = [];
+    if (removed) summary.push(`${removed} added file${removed === 1 ? '' : 's'} deleted`);
+    if (restored) summary.push(`${restored} replaced file${restored === 1 ? '' : 's'} restored`);
+    if (pathsRestored) {
+      summary.push(`${pathsRestored} deleted path${pathsRestored === 1 ? '' : 's'} restored`);
+    }
+    if (summary.length === 0) summary.push('no changes');
     state.plugins.note = {
-      text:
-        `Removed "${result?.name || plugin.name}" from ${projectName}: ` +
-        `${removed} added file${removed === 1 ? '' : 's'} deleted, ${restored} restored from backup.`,
+      text: `Removed "${result?.name || plugin.name}" from ${projectName}: ${summary.join('; ')}.`,
       error: false,
     };
     renderPlugins();
@@ -2454,9 +2920,10 @@ async function deletePluginFromLibrary(pluginId: string) {
   const plugin = state.plugins.list.find((item: any) => item.id === pluginId);
   if (!plugin || state.plugins.busy || plugin.applied) return;
   if (
-    !confirm(
+    !(await uiConfirm(
       `Delete plugin "${plugin.name}" from the library?\n\n${plugin.path || plugin.file || ''}`,
-    )
+      { title: 'Delete plugin', confirmLabel: 'Delete', danger: true },
+    ))
   ) {
     return;
   }
@@ -2580,6 +3047,11 @@ function cleanupAfterSectionDeleted(section: any) {
     resetEditor();
   }
 
+  const hexTarget = state.hex.target;
+  if (hexTarget && pathInside(hexTarget.path, sectionPath)) {
+    resetHexEditor();
+  }
+
   if (state.dex.open && pathInside(state.dex.apkPath, sectionPath)) {
     resetDexEditor();
   }
@@ -2652,11 +3124,14 @@ async function changeProjectLocation() {
     if (!target) return;
 
     if (target === currentPath) {
-      alert('The project is already in that folder');
+      await uiAlert('The project is already in that folder');
       return;
     }
 
-    if (!confirm(`Move "${state.currentProject.name}" to:\n${target}?`)) {
+    if (!(await uiConfirm(`Move "${state.currentProject.name}" to:\n${target}?`, {
+      title: 'Change location',
+      confirmLabel: 'Move',
+    }))) {
       return;
     }
 
@@ -2686,88 +3161,365 @@ function updateStorageLabel(path: string) {
   }
 }
 
-// ─── Встроенный выбор папки ───────────────────────────────────────────
-function openFolderPicker(title: string, defaultPath: string): Promise<string | null> {
-  if (folderPickerResolve) {
-    const previous = folderPickerResolve;
-    folderPickerResolve = null;
-    previous(null);
+// ─── Встроенный выбор файлов и папок ────────────────────────────────
+// Единое собственное окно в стиле приложения вместо системных диалогов.
+type PickerMode = 'file' | 'directory';
+
+interface PickerEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+}
+
+interface PickerPlace {
+  name: string;
+  path: string;
+  kind: string;
+}
+
+interface PickerOptions {
+  mode: PickerMode;
+  title?: string;
+  multiple?: boolean;
+  extensions?: string[];
+  defaultPath?: string;
+}
+
+interface FilePickerOptions {
+  title?: string;
+  multiple?: boolean;
+  extensions?: string[];
+  defaultPath?: string;
+}
+
+function pickerSvg(body: string, size = 16, strokeWidth = 1.6): string {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
+const PICKER_ICONS = {
+  folder: pickerSvg('<path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>'),
+  file: pickerSvg('<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/>'),
+  check: pickerSvg('<polyline points="20 6 9 17 4 12"/>', 12, 3),
+  chevron: pickerSvg('<polyline points="9 18 15 12 9 6"/>', 15, 2),
+  alert: pickerSvg('<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>', 34, 1.5),
+  emptyFolder: pickerSvg('<path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>', 34, 1.4),
+  emptySearch: pickerSvg('<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', 34, 1.5),
+};
+
+function pickerPlaceIcon(kind: string): string {
+  if (kind === 'home') {
+    return pickerSvg('<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/>', 15, 1.7);
   }
+  if (kind === 'kitchen') {
+    return pickerSvg('<path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>', 15, 1.6);
+  }
+  if (kind === 'root') {
+    return pickerSvg('<line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z"/><line x1="6" y1="16" x2="6.01" y2="16"/><line x1="10" y1="16" x2="10.01" y2="16"/>', 15, 1.6);
+  }
+  return PICKER_ICONS.folder;
+}
 
-  els.folderPickerTitle!.textContent = title;
-  els.modalFolderPicker!.classList.add('active');
-  folderPickerPath = '';
+function pickerAttr(text: string): string {
+  return escapeHtml(text).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
-  return new Promise((resolve) => {
-    folderPickerResolve = resolve;
-    void loadFolderPicker(defaultPath);
+async function openFolderPicker(title: string, defaultPath?: string): Promise<string | null> {
+  const result = await openPicker({ mode: 'directory', title, defaultPath });
+  return typeof result === 'string' ? result : null;
+}
+
+function openFilePicker(options: FilePickerOptions = {}): Promise<string | string[] | null> {
+  return openPicker({
+    mode: 'file',
+    title: options.title,
+    multiple: !!options.multiple,
+    extensions: options.extensions,
+    defaultPath: options.defaultPath,
   });
 }
 
-async function loadFolderPicker(path: string) {
-  const previousPath = folderPickerPath;
-  const seq = ++folderPickerSeq;
-  folderPickerPath = '';
-  els.folderPickerPath!.textContent = path;
-  els.folderPickerPath!.title = path;
-  const confirm = els.btnConfirmFolderPicker as HTMLButtonElement;
-  confirm.disabled = true;
-  els.folderPickerList!.innerHTML = '<div class="folder-picker-empty">Loading…</div>';
+function pickerSubtitleText(): string {
+  if (pickerMode === 'directory') return 'Open a folder, then choose it';
+  return pickerMultiple ? 'Select one or more files' : 'Select a file';
+}
 
+function pickerLoadingHtml(): string {
+  return '<div class="picker-loading"><div class="picker-spinner"></div><span>Loading…</span></div>';
+}
+
+function openPicker(options: PickerOptions): Promise<string | string[] | null> {
+  if (pickerResolve) {
+    const previous = pickerResolve;
+    pickerResolve = null;
+    previous(null);
+  }
+
+  pickerMode = options.mode;
+  pickerMultiple = options.mode === 'file' && !!options.multiple;
+  pickerExtensions = options.mode === 'file' && Array.isArray(options.extensions)
+    ? options.extensions
+        .map((ext) => String(ext || '').trim().replace(/^\.+/, ''))
+        .filter(Boolean)
+    : [];
+  pickerSearch = '';
+  pickerSelected = new Set<string>();
+  pickerEntries = [];
+  pickerBusy = true;
+  pickerPath = '';
+  pickerParent = '';
+  pickerFallbackTried = false;
+  pickerFallbackPath = state.currentProject?.path || state.kitchenPath || '/';
+  pickerCrumbPaths = [];
+
+  const search = els.pickerSearch as HTMLInputElement;
+  search.value = '';
+  search.placeholder = pickerMode === 'directory' ? 'Search folders' : 'Search this folder';
+
+  els.pickerTitle!.textContent = options.title
+    || (pickerMode === 'directory' ? 'Choose folder' : 'Choose file');
+  els.pickerSubtitle!.textContent = pickerSubtitleText();
+  els.pickerHeadIcon!.innerHTML = pickerMode === 'directory'
+    ? PICKER_ICONS.folder
+    : PICKER_ICONS.file;
+
+  const labels = pickerExtensions.map((ext) => `.${ext}`);
+  els.pickerFilter!.textContent = labels.join(', ');
+  els.pickerFilter!.classList.toggle('hidden', labels.length === 0);
+  els.pickerList!.innerHTML = pickerLoadingHtml();
+  els.pickerCrumbs!.innerHTML = '';
+  els.pickerSelection!.textContent = '';
+  els.modalPicker!.classList.add('active');
+
+  void loadPickerPlaces();
+
+  const start = options.defaultPath || state.currentProject?.path || state.kitchenPath || '/';
+  updatePickerUi();
+  return new Promise((resolve) => {
+    pickerResolve = resolve;
+    void loadPickerDir(start);
+  });
+}
+
+async function loadPickerPlaces() {
+  const key = `${state.currentProject?.name || ''}|${state.kitchenPath || ''}`;
+  if (pickerPlacesKey === key && pickerPlaces.length) {
+    renderPickerPlaces();
+    return;
+  }
   try {
-    const result = await invoke<[string, Array<{ name: string; path: string }>] | null>('list_folders', { path });
-    if (seq !== folderPickerSeq) return;
-    if (!result || !Array.isArray(result[1])) throw new Error('Invalid folder list');
-
-    const [parent, folders] = result;
-    folderPickerPath = path;
-
-    let html = '';
-    if (parent && parent !== path) {
-      html += `<button class="folder-picker-row" type="button" data-path="${escapeHtml(parent)}" title="${escapeHtml(parent)}">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <polyline points="15 18 9 12 15 6"/>
-        </svg>
-        <span>..</span>
-      </button>`;
-    }
-    html += folders.map((folder) => `<button class="folder-picker-row" type="button" data-path="${escapeHtml(folder.path)}" title="${escapeHtml(folder.path)}">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-        <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
-      </svg>
-      <span>${escapeHtml(folder.name)}</span>
-    </button>`).join('');
-    if (folders.length === 0) {
-      html += '<div class="folder-picker-empty">No subfolders</div>';
-    }
-
-    els.folderPickerList!.innerHTML = html;
-    els.folderPickerList!.querySelectorAll<HTMLButtonElement>('.folder-picker-row[data-path]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const next = row.dataset.path;
-        if (next) void loadFolderPicker(next);
-      });
+    const places = await invoke<PickerPlace[] | null>('picker_places', {
+      projectName: state.currentProject?.name || null,
     });
-    animateListEnter(
-      els.folderPickerList!,
-      previousPath ? listEnterDirection(previousPath, path) : 'fade',
-    );
-    confirm.disabled = false;
+    if (!Array.isArray(places)) return;
+    pickerPlaces = places;
+    pickerPlacesKey = key;
+    if (els.modalPicker?.classList.contains('active')) renderPickerPlaces();
   } catch (err) {
-    if (seq !== folderPickerSeq) return;
-    folderPickerPath = '';
-    els.folderPickerList!.innerHTML = `<div class="folder-picker-empty error">${escapeHtml(errorText(err))}</div>`;
-    animateListEnter(els.folderPickerList!, 'fade');
-    confirm.disabled = true;
+    console.error('Failed to load picker places:', err);
   }
 }
 
-function closeFolderPicker(result: string | null) {
-  folderPickerSeq++;
-  els.modalFolderPicker!.classList.remove('active');
-  const resolve = folderPickerResolve;
-  folderPickerResolve = null;
-  if (resolve) resolve(result || null);
+function renderPickerPlaces() {
+  els.pickerPlaces!.innerHTML = pickerPlaces.map((place, index) => {
+    const active = place.path === pickerPath ? ' active' : '';
+    return `<button class="picker-place${active}" type="button" data-place-index="${index}" title="${pickerAttr(place.path)}">
+      ${pickerPlaceIcon(place.kind)}
+      <span>${escapeHtml(place.name)}</span>
+    </button>`;
+  }).join('');
+}
+
+function updatePickerPlacesActive() {
+  els.pickerPlaces!.querySelectorAll<HTMLButtonElement>('.picker-place[data-place-index]').forEach((button) => {
+    const place = pickerPlaces[Number(button.dataset.placeIndex)];
+    button.classList.toggle('active', !!place && place.path === pickerPath);
+  });
+}
+
+function buildPickerCrumbs(path: string): Array<{ name: string; path: string }> {
+  const normalized = path.replace(/\\/g, '/');
+  const driveMatch = normalized.match(/^[A-Za-z]:/);
+  const isWindows = !!driveMatch;
+  const drive = driveMatch ? driveMatch[0] : '';
+  const root = isWindows ? `${drive}/` : '/';
+  const parts = normalized.split('/').filter(Boolean);
+  const crumbs = [{ name: isWindows ? drive : '/', path: root }];
+  let current = root;
+  for (const part of parts) {
+    if (isWindows && part === drive) continue;
+    current = current.endsWith('/') ? `${current}${part}` : `${current}/${part}`;
+    crumbs.push({ name: part, path: current });
+  }
+  return crumbs;
+}
+
+function renderPickerCrumbs(path: string) {
+  const crumbs = buildPickerCrumbs(path);
+  pickerCrumbPaths = crumbs;
+  els.pickerCrumbs!.innerHTML = crumbs.map((crumb, index) => {
+    const current = index === crumbs.length - 1;
+    const sep = index > 0 ? '<span class="picker-crumb-sep" aria-hidden="true">›</span>' : '';
+    return `${sep}<button class="picker-crumb${current ? ' current' : ''}" type="button" data-crumb-index="${index}" title="${pickerAttr(crumb.path)}"${current ? ' aria-current="page"' : ''}>${escapeHtml(crumb.name)}</button>`;
+  }).join('');
+  els.pickerCrumbs!.scrollLeft = els.pickerCrumbs!.scrollWidth;
+}
+
+async function loadPickerDir(path: string) {
+  const previousPath = pickerPath;
+  const seq = ++pickerSeq;
+  pickerBusy = true;
+  pickerPath = '';
+  pickerParent = '';
+  pickerEntries = [];
+  pickerSelected = new Set<string>();
+  pickerSearch = '';
+  (els.pickerSearch as HTMLInputElement).value = '';
+  renderPickerCrumbs(path);
+  els.pickerList!.innerHTML = pickerLoadingHtml();
+  updatePickerUi();
+
+  try {
+    const result = await invoke<[string, PickerEntry[]] | null>('list_picker_entries', {
+      path,
+      extensions: pickerMode === 'file' && pickerExtensions.length ? pickerExtensions : null,
+      foldersOnly: pickerMode === 'directory',
+    });
+    if (seq !== pickerSeq) return;
+    if (!result || !Array.isArray(result[1])) throw new Error('Invalid folder list');
+
+    const [parent, entries] = result;
+    pickerPath = path;
+    pickerParent = parent || '';
+    pickerBusy = false;
+    pickerEntries = entries;
+    renderPickerCrumbs(path);
+    renderPickerEntries(previousPath ? listEnterDirection(previousPath, path) : 'fade');
+    updatePickerPlacesActive();
+    updatePickerUi();
+  } catch (err) {
+    if (seq !== pickerSeq) return;
+    if (!previousPath && !pickerFallbackTried && pickerFallbackPath && pickerFallbackPath !== path) {
+      pickerFallbackTried = true;
+      const fallback = pickerFallbackPath;
+      pickerFallbackPath = '';
+      await loadPickerDir(fallback);
+      return;
+    }
+    pickerBusy = false;
+    pickerPath = '';
+    pickerParent = '';
+    pickerEntries = [];
+    pickerCrumbPaths = [];
+    els.pickerCrumbs!.innerHTML = '';
+    els.pickerList!.innerHTML = `<div class="picker-empty error">${PICKER_ICONS.alert}<span>${escapeHtml(errorText(err))}</span></div>`;
+    animateListEnter(els.pickerList!, 'fade');
+    updatePickerUi();
+  }
+}
+
+function renderPickerEntries(direction?: ListEnterDirection | null) {
+  const query = pickerSearch.trim().toLowerCase();
+  const visible = pickerEntries
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => !query || entry.name.toLowerCase().includes(query));
+
+  let html = '';
+  if (visible.length === 0) {
+    const message = query
+      ? 'No matches in this folder'
+      : pickerMode === 'directory'
+        ? 'No subfolders'
+        : pickerExtensions.length
+          ? 'No matching files'
+          : 'This folder is empty';
+    const icon = query ? PICKER_ICONS.emptySearch : PICKER_ICONS.emptyFolder;
+    html = `<div class="picker-empty">${icon}<span>${message}</span></div>`;
+  } else {
+    html = visible.map(({ entry, index }) => {
+      if (entry.isDir) {
+        return `<button class="picker-row" type="button" role="option" aria-selected="false" data-entry-index="${index}" title="${pickerAttr(entry.path)}">
+          <span class="picker-row-icon folder">${PICKER_ICONS.folder}</span>
+          <span class="picker-row-name">${escapeHtml(entry.name)}</span>
+          <span class="picker-row-chevron">${PICKER_ICONS.chevron}</span>
+        </button>`;
+      }
+      const selected = pickerSelected.has(entry.path);
+      return `<button class="picker-row${selected ? ' selected' : ''}" type="button" role="option" aria-selected="${selected}" data-entry-index="${index}" title="${pickerAttr(entry.path)}">
+        <span class="picker-row-icon">${PICKER_ICONS.file}</span>
+        <span class="picker-row-name">${escapeHtml(entry.name)}</span>
+        <span class="picker-row-meta">${formatSize(entry.size)}</span>
+        <span class="picker-row-check" aria-hidden="true">${PICKER_ICONS.check}</span>
+      </button>`;
+    }).join('');
+  }
+
+  els.pickerList!.innerHTML = html;
+  els.pickerList!.scrollTop = 0;
+  if (direction) animateListEnter(els.pickerList!, direction);
+}
+
+function updatePickerSelectionRows() {
+  els.pickerList!.querySelectorAll<HTMLButtonElement>('.picker-row[data-entry-index]').forEach((row) => {
+    const entry = pickerEntries[Number(row.dataset.entryIndex)];
+    if (!entry || entry.isDir) return;
+    const selected = pickerSelected.has(entry.path);
+    row.classList.toggle('selected', selected);
+    row.setAttribute('aria-selected', selected ? 'true' : 'false');
+  });
+}
+
+function updatePickerUi() {
+  const confirm = els.btnPickerConfirm as HTMLButtonElement;
+  const up = els.btnPickerUp as HTMLButtonElement;
+  const search = els.pickerSearch as HTMLInputElement;
+  const count = pickerSelected.size;
+
+  up.disabled = pickerBusy || !pickerPath || !pickerParent || pickerParent === pickerPath;
+  search.disabled = pickerBusy;
+
+  if (pickerMode === 'directory') {
+    confirm.disabled = pickerBusy || !pickerPath;
+    confirm.textContent = 'Choose folder';
+    els.pickerSelection!.textContent = pickerBusy
+      ? 'Loading…'
+      : (pickerPath || 'Select a folder');
+    return;
+  }
+
+  confirm.disabled = pickerBusy || count === 0;
+  confirm.textContent = pickerMultiple && count > 1 ? `Choose ${count} files` : 'Choose file';
+  if (pickerBusy) {
+    els.pickerSelection!.textContent = 'Loading…';
+  } else if (pickerMultiple) {
+    els.pickerSelection!.textContent = count ? `${count} selected` : 'Select one or more files';
+  } else {
+    els.pickerSelection!.textContent = count ? Array.from(pickerSelected)[0] : 'Select a file';
+  }
+}
+
+function closePicker(accept = false) {
+  pickerSeq++;
+  els.modalPicker!.classList.remove('active');
+  const resolve = pickerResolve;
+  pickerResolve = null;
+  pickerBusy = false;
+  pickerCrumbPaths = [];
+  if (!resolve) return;
+  if (!accept) {
+    resolve(null);
+    return;
+  }
+  if (pickerMode === 'directory') {
+    resolve(pickerPath || null);
+    return;
+  }
+  const paths = Array.from(pickerSelected);
+  if (paths.length === 0) {
+    resolve(null);
+    return;
+  }
+  resolve(pickerMultiple ? paths : paths[0]);
 }
 
 // ─── Images ───────────────────────────────────────────────────────────
@@ -2979,6 +3731,10 @@ async function showImageDetails(path: string) {
     `;
 
     els.payloadPanel!.classList.add('hidden');
+    els.payloadDeleteRow?.classList.add('hidden');
+    if (els.payloadDeleteAfterUnpack) {
+      (els.payloadDeleteAfterUnpack as HTMLInputElement).checked = false;
+    }
     els.partitionList!.innerHTML = '';
     (els.partitionSearch as HTMLInputElement).value = '';
 
@@ -3000,6 +3756,7 @@ async function showImageDetails(path: string) {
     els.modalImageDetails!.classList.add('active');
 
     if (isPayload) {
+      els.payloadDeleteRow?.classList.remove('hidden');
       await loadPayloadPartitions(path);
     } else if (isSuper) {
       await loadSuperPartitions(path);
@@ -3142,14 +3899,14 @@ function unpackedDirFor(path: string): string {
 
 async function unpackImage(path: string) {
   if (imageUnpackBatchActive && state.imageSelection.has(path)) {
-    alert('This image is already being unpacked');
+    await uiAlert('This image is already being unpacked');
     return;
   }
   const isPayload = (state.selectedImage?.format || '').toLowerCase() === 'payload';
   const button = els.btnUnpackImage as HTMLButtonElement;
 
   if (isPayload && selectedPartitionNames().length === 0) {
-    alert('Select at least one partition');
+    await uiAlert('Select at least one partition');
     return;
   }
 
@@ -3187,6 +3944,7 @@ async function unpackImage(path: string) {
       const partitionTaskIds = Object.fromEntries(
         partitionTasks.map((t) => [t.name, t.id]),
       );
+      const deletePayload = !!(els.payloadDeleteAfterUnpack as HTMLInputElement | null)?.checked;
 
       showProgress(true);
       setProgressLabel(
@@ -3196,7 +3954,7 @@ async function unpackImage(path: string) {
       );
       await invoke(
         'extract_payload',
-        { path, partitions, outputDir, partitionTaskIds },
+        { path, partitions, outputDir, partitionTaskIds, deletePayload },
         {
           skipTask: true,
           onSettled: (ok, result) => {
@@ -3281,7 +4039,7 @@ async function unpackSelectedImages() {
       const lines = failures.map(
         ({ path, error }) => `${taskFileLabel(path)}: ${errorText(error)}`,
       );
-      alert(`Some images could not be unpacked:\n\n${lines.join('\n')}`);
+      await uiAlert(`Some images could not be unpacked:\n\n${lines.join('\n')}`);
     }
   } catch (err) {
     console.error('Failed to unpack selected images:', err);
@@ -3301,7 +4059,7 @@ async function extractSuperPartitions(extractAll: boolean) {
     ? state.payloadPartitions.map((p: any) => p.name)
     : selectedPartitionNames();
   if (partitions.length === 0) {
-    alert(extractAll ? 'No partitions found in this Super image' : 'Select at least one partition');
+    await uiAlert(extractAll ? 'No partitions found in this Super image' : 'Select at least one partition');
     return;
   }
 
@@ -3334,6 +4092,7 @@ async function extractSuperPartitions(extractAll: boolean) {
 async function importImages() {
   try {
     const selected = await openDialog({
+      title: 'Import images',
       multiple: true,
       filters: [{ name: 'Images, apk and resources', extensions: ['img', 'bin', 'apk', 'arsc'] }],
     });
@@ -3347,14 +4106,37 @@ async function importImages() {
       sources: files,
     });
     await loadImages();
-    hideProgress();
   } catch (err) {
-    hideProgress();
-    if (isCancelledError(err)) {
-      await loadImages();
-      return;
+    if (isCancelledError(err)) await loadImages();
+    else {
+      console.error('Failed to import images:', err);
+      alertError(err);
     }
-    console.error('Failed to import images:', err);
+  } finally {
+    hideProgress();
+  }
+}
+
+async function importFolder() {
+  if (!state.currentProject) return;
+  const folder = await pickDirectory('Import folder', state.currentProject.path);
+  if (!folder) return;
+
+  showProgress();
+  try {
+    await invoke('import_images', {
+      projectName: state.currentProject.name,
+      sources: [folder],
+    });
+    await loadImages();
+  } catch (err) {
+    if (isCancelledError(err)) await loadImages();
+    else {
+      console.error('Failed to import folder:', err);
+      alertError(err);
+    }
+  } finally {
+    hideProgress();
   }
 }
 
@@ -3367,7 +4149,11 @@ async function openImageFile(path: string) {
 }
 
 async function deleteImageFile(path: string) {
-  if (!confirm('Are you sure you want to delete this image?')) return;
+  if (!(await uiConfirm('Are you sure you want to delete this image?', {
+    title: 'Delete image',
+    confirmLabel: 'Delete',
+    danger: true,
+  }))) return;
 
   try {
     await invoke('delete_image', { path });
@@ -3410,6 +4196,47 @@ const ICON_RESOURCE =
 const ICON_EXTERNAL =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 
+interface ExplorerContextTarget {
+  path: string;
+  name: string;
+  kind: string;
+  action: string;
+  text: boolean;
+  inArchive: boolean;
+  archivePath: string;
+}
+
+let pendingExplorerContext: ExplorerContextTarget | null = null;
+
+function hideExplorerContextMenu() {
+  pendingExplorerContext = null;
+  els.explorerContextMenu?.classList.add('hidden');
+}
+
+function showExplorerContextMenu(row: HTMLElement, x: number, y: number) {
+  const menu = els.explorerContextMenu;
+  if (!menu || !row.dataset.path || row.dataset.kind === 'dir') return;
+  pendingExplorerContext = {
+    path: row.dataset.path,
+    name: row.querySelector('.explorer-row-name')?.textContent
+      || row.dataset.path.split('/').pop()
+      || row.dataset.path,
+    kind: row.dataset.kind || 'file',
+    action: row.dataset.action || '',
+    text: row.dataset.text === '1',
+    inArchive: state.explorerSection?.kind === 'apk',
+    archivePath: state.explorerSection?.path || '',
+  };
+  menu.classList.remove('hidden');
+  const rect = menu.getBoundingClientRect();
+  const margin = 8;
+  const left = Math.max(margin, Math.min(x, window.innerWidth - rect.width - margin));
+  const top = Math.max(margin, Math.min(y, window.innerHeight - rect.height - margin));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  els.explorerContextHex?.focus();
+}
+
 function editorDirty(): boolean {
   return state.editor.readable
     && (els.editorArea as HTMLTextAreaElement).value !== state.editor.saved;
@@ -3417,10 +4244,18 @@ function editorDirty(): boolean {
 
 /// Несохранённые правки спрашиваем перед уходом из файла: иначе
 /// половина работы пропала бы по клику в соседний файл.
-function confirmEditorDiscard(): boolean {
-  if (editorDirty() && !confirm(`"${state.editor.name}" has unsaved changes.\n\nDiscard them?`)) {
+async function confirmEditorDiscard(): Promise<boolean> {
+  if (
+    editorDirty()
+    && !(await uiConfirm(`"${state.editor.name}" has unsaved changes.\n\nDiscard them?`, {
+      title: 'Unsaved changes',
+      confirmLabel: 'Discard',
+      danger: true,
+    }))
+  ) {
     return false;
   }
+  if (!(await confirmHexDiscard())) return false;
   return confirmDexDiscard();
 }
 
@@ -3470,8 +4305,10 @@ function resetExplorer() {
   state.explorerExtraSources = [];
   state.resources = emptyResourceState();
   resetDexEditor();
+  hideExplorerContextMenu();
   (els.explorerSearch as HTMLInputElement).value = '';
   resetEditor();
+  resetHexEditor();
   renderExplorer();
 }
 
@@ -3549,17 +4386,17 @@ function explorerSources(): ExplorerSource[] {
 function openApkSource(path: string, name: string) {
   const source: ExplorerSource = { kind: 'apk', name, path };
   addExtraSource(source);
-  selectExplorerSource(sourceKey(source));
+  void selectExplorerSource(sourceKey(source));
 }
 
 /// Переключает проводник на источник по его ключу. Используется и
 /// списком в шапке, и кликом по apk внутри раздела: такой apk сначала
 /// добавляется в источники, а потом открывается как архив.
-function selectExplorerSource(key: string) {
+async function selectExplorerSource(key: string) {
   const source = explorerSources().find((candidate) => sourceKey(candidate) === key);
   if (!source) return;
 
-  if (!confirmEditorDiscard()) {
+  if (!(await confirmEditorDiscard())) {
     // Отменённый выбор возвращает список к прежнему источнику.
     renderExplorer();
     return;
@@ -3699,7 +4536,8 @@ function renderExplorerCrumbs() {
 async function openExplorerDir(path: string, keepFilter = false) {
   const source = state.explorerSection;
   if (!source) return;
-  if (!confirmEditorDiscard()) return;
+  if (!(await confirmEditorDiscard())) return;
+  hideExplorerContextMenu();
 
   const previousPath = state.explorerPath;
   state.explorerPath = path;
@@ -3754,6 +4592,7 @@ function openExplorerParent() {
 }
 
 function renderExplorerList() {
+  hideExplorerContextMenu();
   const needle = (state.explorerFilter || '').trim().toLowerCase();
   const inArchive = state.explorerSection?.kind === 'apk';
   const entries = state.explorerEntries.filter((e: any) =>
@@ -3872,9 +4711,21 @@ function renderExplorerList() {
     });
 
     el.addEventListener('keydown', (event) => {
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+        event.preventDefault();
+        const rect = el.getBoundingClientRect();
+        showExplorerContextMenu(el, rect.left + 24, rect.bottom);
+        return;
+      }
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
       el.click();
+    });
+
+    el.addEventListener('contextmenu', (event) => {
+      if (el.dataset.kind === 'dir' || !el.dataset.path) return;
+      event.preventDefault();
+      showExplorerContextMenu(el, event.clientX, event.clientY);
     });
 
     el.querySelector('.explorer-row-open')?.addEventListener('click', (e) => {
@@ -3934,7 +4785,7 @@ async function openEditorFile(
   isText: boolean,
   xml: { apkPath: string; entry: string } | null = null,
 ) {
-  if (!confirmEditorDiscard()) return;
+  if (!(await confirmEditorDiscard())) return;
 
   // Заголовок показываем сразу, а содержимое — когда придёт: файл
   // на пару мегабайт читается не мгновенно.
@@ -3986,9 +4837,9 @@ function showEditorOverlay() {
   overlay.classList.add('active');
 }
 
-function closeEditor() {
+async function closeEditor() {
   if (!state.editor.path) return;
-  if (!confirmEditorDiscard()) return;
+  if (!(await confirmEditorDiscard())) return;
 
   state.editor.path = '';
   state.editor.name = '';
@@ -4028,6 +4879,652 @@ function renderEditor() {
 
   els.editorState!.textContent = state.editor.readable ? (dirty ? 'Modified' : 'Saved') : 'Read only';
   els.editorState!.className = `editor-state${dirty ? ' dirty' : ''}`;
+}
+
+// ─── HEX-редактор ─────────────────────────────────────────────────────
+// Файл открывается целиком (до лимита на бэкенде) в Uint8Array, а на
+// экран попадают только видимые строки: 16 байт в строке, смещение, hex
+// и ASCII. Правка идёт поверх буфера, сохранение отправляет его обратно
+// одной base64-строкой.
+
+const HEX_BYTES_PER_ROW = 16;
+const HEX_ROW_HEIGHT = 24;
+const HEX_HEADER_HEIGHT = 28;
+const HEX_OVERSCAN = 8;
+const HEX_DIGITS = '0123456789ABCDEF';
+
+let hexOpenSeq = 0;
+let hexRenderFrame = 0;
+let hexCloseTimer = 0;
+let hexDragging = false;
+
+function hexDirty(): boolean {
+  return state.hex.open && state.hex.modified.size > 0;
+}
+
+async function confirmHexDiscard(): Promise<boolean> {
+  if (!hexDirty()) return true;
+  return uiConfirm(`"${state.hex.name}" has unsaved hex changes.\n\nDiscard them?`, {
+    title: 'Unsaved changes',
+    confirmLabel: 'Discard',
+    danger: true,
+  });
+}
+
+function cancelHexCloseCleanup() {
+  if (hexCloseTimer) {
+    window.clearTimeout(hexCloseTimer);
+    hexCloseTimer = 0;
+  }
+}
+
+function clearHexDom() {
+  els.hexRows!.innerHTML = '';
+  els.hexSpacer!.style.height = '0px';
+  els.hexNote!.textContent = '';
+  els.hexNote!.classList.remove('error');
+  els.hexSearchCount!.textContent = '';
+  els.hexSearchCount!.classList.remove('none');
+  els.hexCaret!.textContent = '0 bytes';
+  (els.hexGoto as HTMLInputElement).value = '';
+  (els.hexSearchInput as HTMLInputElement).value = '';
+}
+
+function resetHexEditor() {
+  hexOpenSeq++;
+  cancelHexCloseCleanup();
+  state.hex = emptyHexState();
+  els.hexOverlay?.classList.remove('active');
+  hexCloseTimer = window.setTimeout(() => {
+    hexCloseTimer = 0;
+    if (state.hex.open) return;
+    clearHexDom();
+  }, 240);
+}
+
+function base64ToBytes(encoded: string): Uint8Array {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x4000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function hexAsciiChar(byte: number): string {
+  if (byte < 0x20 || byte > 0x7e) return '.';
+  if (byte === 0x26) return '&amp;';
+  if (byte === 0x3c) return '&lt;';
+  if (byte === 0x3e) return '&gt;';
+  return String.fromCharCode(byte);
+}
+
+function hexSelectionRange(hex: HexState): [number, number] | null {
+  if (hex.bytes.length === 0 || hex.anchor === hex.cursor) return null;
+  return hex.anchor < hex.cursor ? [hex.anchor, hex.cursor] : [hex.cursor, hex.anchor];
+}
+
+function renderHexRow(row: number, selection: [number, number] | null): string {
+  const hex = state.hex;
+  const start = row * HEX_BYTES_PER_ROW;
+  const offset = start.toString(16).toUpperCase().padStart(8, '0');
+  let groups = '';
+
+  for (let g = 0; g < 2; g++) {
+    let group = '';
+    for (let j = 0; j < 8; j++) {
+      const index = start + g * 8 + j;
+      if (index >= hex.bytes.length) {
+        group += '<span class="hex-byte hex-pad"></span>';
+        continue;
+      }
+      const byte = hex.bytes[index];
+      const classes = ['hex-byte'];
+      if (selection && index >= selection[0] && index <= selection[1]) classes.push('selected');
+      if (index === hex.cursor) classes.push('cursor');
+      if (hex.modified.has(index)) classes.push('modified');
+      const hi = index === hex.cursor && hex.mode === 'hex' && hex.nibble === 0 ? ' active' : '';
+      const lo = index === hex.cursor && hex.mode === 'hex' && hex.nibble === 1 ? ' active' : '';
+      group += `<span class="${classes.join(' ')}" data-index="${index}">`
+        + `<span class="hex-nibble${hi}" data-nibble="0">${HEX_DIGITS[byte >> 4]}</span>`
+        + `<span class="hex-nibble${lo}" data-nibble="1">${HEX_DIGITS[byte & 0x0f]}</span>`
+        + '</span>';
+    }
+    groups += `<span class="hex-group">${group}</span>`;
+  }
+
+  let ascii = '';
+  for (let j = 0; j < HEX_BYTES_PER_ROW; j++) {
+    const index = start + j;
+    if (index >= hex.bytes.length) {
+      ascii += '<span class="hex-char hex-pad"></span>';
+      continue;
+    }
+    const classes = ['hex-char'];
+    if (selection && index >= selection[0] && index <= selection[1]) classes.push('selected');
+    if (index === hex.cursor) classes.push('cursor');
+    if (hex.modified.has(index)) classes.push('modified');
+    ascii += `<span class="${classes.join(' ')}" data-index="${index}">${hexAsciiChar(hex.bytes[index])}</span>`;
+  }
+
+  return `<div class="hex-row" style="top:${row * HEX_ROW_HEIGHT}px">`
+    + '<span class="hex-main">'
+    + `<span class="hex-offset">${offset}</span>`
+    + `<span class="hex-bytes">${groups}</span>`
+    + '</span>'
+    + `<span class="hex-ascii">${ascii}</span>`
+    + '</div>';
+}
+
+function renderHexWindow() {
+  if (!els.hexRows || !els.hexViewport || !els.hexSpacer) return;
+  const hex = state.hex;
+  const total = hex.bytes.length;
+  const rows = Math.ceil(total / HEX_BYTES_PER_ROW);
+  els.hexSpacer.style.height = `${rows * HEX_ROW_HEIGHT}px`;
+  if (rows === 0) {
+    els.hexRows.innerHTML = '';
+    return;
+  }
+
+  const viewport = els.hexViewport;
+  const headerHeight = els.hexColumns?.offsetHeight || HEX_HEADER_HEIGHT;
+  const viewHeight = viewport.clientHeight || 400;
+  const scrollTop = viewport.scrollTop;
+  const first = Math.max(0, Math.floor(scrollTop / HEX_ROW_HEIGHT) - HEX_OVERSCAN);
+  const last = Math.min(
+    rows,
+    Math.max(first + 1, Math.ceil((scrollTop + viewHeight - headerHeight) / HEX_ROW_HEIGHT) + HEX_OVERSCAN + 1),
+  );
+  const selection = hexSelectionRange(hex);
+  let html = '';
+  for (let row = first; row < last; row++) html += renderHexRow(row, selection);
+  els.hexRows.innerHTML = html;
+}
+
+function scheduleHexRender() {
+  if (hexRenderFrame) return;
+  hexRenderFrame = requestAnimationFrame(() => {
+    hexRenderFrame = 0;
+    renderHexWindow();
+  });
+}
+
+function renderHexSearchCount() {
+  const search = state.hex.search;
+  if (search.matches.length > 0 && search.current >= 0) {
+    els.hexSearchCount!.textContent = `${search.current + 1} / ${search.matches.length}`;
+    els.hexSearchCount!.classList.remove('none');
+  } else if (search.searched) {
+    els.hexSearchCount!.textContent = 'No matches';
+    els.hexSearchCount!.classList.add('none');
+  } else {
+    els.hexSearchCount!.textContent = '';
+    els.hexSearchCount!.classList.remove('none');
+  }
+}
+
+function renderHexEditor() {
+  const hex = state.hex;
+  const hasBytes = hex.bytes.length > 0;
+  const dirty = hexDirty();
+
+  els.hexName!.textContent = hex.name;
+  els.hexPath!.textContent = hex.path;
+  els.hexPath!.title = hex.path;
+
+  if (!hasBytes) {
+    els.hexCaret!.textContent = hex.loading ? 'Reading…' : '0 bytes';
+  } else {
+    const start = Math.min(hex.anchor, hex.cursor);
+    const end = Math.max(hex.anchor, hex.cursor);
+    const selected = end - start + 1;
+    const offset = `0x${hex.cursor.toString(16).toUpperCase().padStart(8, '0')}`;
+    const detail = selected > 1
+      ? `${selected} bytes selected`
+      : hex.mode === 'hex'
+        ? (hex.nibble === 0 ? 'hex hi' : 'hex lo')
+        : 'ASCII';
+    els.hexCaret!.textContent = `${offset} · ${detail}`;
+  }
+
+  const stateText = hex.loading
+    ? 'Loading…'
+    : hex.saving
+      ? 'Saving…'
+      : hex.noteError && !hasBytes
+        ? 'Read only'
+        : dirty
+          ? 'Modified'
+          : 'Saved';
+  els.hexState!.textContent = stateText;
+  els.hexState!.className = `editor-state${dirty ? ' dirty' : ''}${hex.noteError && !hasBytes ? ' error' : ''}`;
+
+  els.hexNote!.textContent = hex.note;
+  els.hexNote!.classList.toggle('error', hex.noteError);
+
+  const busy = hex.loading || hex.saving;
+  (els.hexSave as HTMLButtonElement).disabled = busy || !hasBytes || !dirty;
+  (els.hexRevert as HTMLButtonElement).disabled = busy || !hasBytes || !dirty;
+  const canOpenExternally = !!hex.target && hex.target.kind === 'disk';
+  (els.hexOpen as HTMLButtonElement).disabled = busy || !canOpenExternally;
+  els.hexOpen!.classList.toggle('hidden', !canOpenExternally);
+
+  const empty = els.hexEmpty!;
+  empty.classList.toggle('hidden', hex.loading || hasBytes);
+  if (!hasBytes) {
+    empty.textContent = hex.loading
+      ? 'Reading file…'
+      : hex.noteError
+        ? 'Could not open file'
+        : 'Empty file — there are no bytes to edit';
+  }
+
+  renderHexSearchCount();
+  renderHexWindow();
+}
+
+function ensureHexCursorVisible() {
+  const hex = state.hex;
+  const viewport = els.hexViewport!;
+  if (!hex.bytes.length) return;
+  const row = Math.floor(hex.cursor / HEX_BYTES_PER_ROW);
+  const rowTop = row * HEX_ROW_HEIGHT;
+  const headerHeight = els.hexColumns?.offsetHeight || HEX_HEADER_HEIGHT;
+  const visibleHeight = Math.max(HEX_ROW_HEIGHT, viewport.clientHeight - headerHeight);
+  if (rowTop < viewport.scrollTop) {
+    viewport.scrollTop = rowTop;
+  } else if (rowTop + HEX_ROW_HEIGHT > viewport.scrollTop + visibleHeight) {
+    viewport.scrollTop = rowTop + HEX_ROW_HEIGHT - visibleHeight;
+  }
+  scheduleHexRender();
+}
+
+function showHexOverlay() {
+  cancelHexCloseCleanup();
+  const overlay = els.hexOverlay!;
+  overlay.classList.remove('active');
+  void overlay.offsetHeight;
+  overlay.classList.add('active');
+}
+
+async function openHexFile(target: HexTarget, name: string, displayPath: string) {
+  if (!(await confirmEditorDiscard())) return;
+  hideExplorerContextMenu();
+  const seq = ++hexOpenSeq;
+  cancelHexCloseCleanup();
+  state.hex = {
+    ...emptyHexState(),
+    open: true,
+    target,
+    name,
+    path: displayPath,
+    loading: true,
+    note: 'Reading…',
+  };
+  (els.hexGoto as HTMLInputElement).value = '';
+  (els.hexSearchInput as HTMLInputElement).value = '';
+  (els.hexSearchInput as HTMLInputElement).placeholder = 'DE AD BE EF';
+  (els.hexSearchMode as HTMLSelectElement).value = 'hex';
+  els.hexViewport!.scrollTop = 0;
+  els.hexRows!.innerHTML = '';
+  els.hexSpacer!.style.height = '0px';
+  renderHexEditor();
+  showHexOverlay();
+
+  try {
+    const file = target.kind === 'apk'
+      ? await invoke<any>('apk_read_hex', { path: target.path, entry: target.entry })
+      : await invoke<any>('read_hex_file', { path: target.path });
+    if (hexOpenSeq !== seq || !state.hex.open) return;
+    if (!file || typeof file.data !== 'string') {
+      throw new Error('Could not read file bytes');
+    }
+    const bytes = base64ToBytes(file.data);
+    state.hex.bytes = bytes;
+    state.hex.original = bytes.slice();
+    state.hex.loading = false;
+    state.hex.note = target.kind === 'apk'
+      ? 'Archive entry — Save writes it back into the apk'
+      : '';
+    state.hex.noteError = false;
+    state.hex.name = file.name || name;
+    renderHexEditor();
+    ensureHexCursorVisible();
+    els.hexViewport!.focus();
+  } catch (err) {
+    if (hexOpenSeq !== seq || !state.hex.open) return;
+    state.hex.loading = false;
+    state.hex.note = errorText(err);
+    state.hex.noteError = true;
+    renderHexEditor();
+  }
+}
+
+async function closeHexEditor() {
+  if (!state.hex.open) return;
+  if (state.hex.saving) return;
+  if (!(await confirmHexDiscard())) return;
+  resetHexEditor();
+}
+
+function hexWriteByte(index: number, value: number) {
+  const hex = state.hex;
+  if (hex.loading || hex.saving || index < 0 || index >= hex.bytes.length) return;
+  const before = hex.bytes[index];
+  if (before === value) return;
+  hex.bytes[index] = value;
+  if (value !== hex.original[index]) hex.modified.add(index);
+  else hex.modified.delete(index);
+
+  const time = Date.now();
+  const last = hex.undo[hex.undo.length - 1];
+  if (last && last.index === index && last.after === before && time - last.time < 1000) {
+    last.after = value;
+    last.time = time;
+  } else {
+    hex.undo.push({ index, before, after: value, time });
+  }
+  hex.redo.length = 0;
+  hex.search.matches = [];
+  hex.search.current = -1;
+  hex.search.searched = false;
+  hex.note = '';
+  hex.noteError = false;
+}
+
+function hexApplyHistory(index: number, value: number) {
+  const hex = state.hex;
+  hex.bytes[index] = value;
+  if (value !== hex.original[index]) hex.modified.add(index);
+  else hex.modified.delete(index);
+  hex.search.matches = [];
+  hex.search.current = -1;
+  hex.search.searched = false;
+  hex.note = '';
+  hex.noteError = false;
+}
+
+function hexUndo() {
+  const hex = state.hex;
+  if (!hex.open || hex.loading || hex.saving || hex.undo.length === 0) return;
+  const edit = hex.undo.pop()!;
+  hexApplyHistory(edit.index, edit.before);
+  hex.redo.push(edit);
+  hex.cursor = edit.index;
+  hex.anchor = edit.index;
+  hex.nibble = 0;
+  renderHexEditor();
+  ensureHexCursorVisible();
+}
+
+function hexRedo() {
+  const hex = state.hex;
+  if (!hex.open || hex.loading || hex.saving || hex.redo.length === 0) return;
+  const edit = hex.redo.pop()!;
+  hexApplyHistory(edit.index, edit.after);
+  hex.undo.push(edit);
+  hex.cursor = edit.index;
+  hex.anchor = edit.index;
+  hex.nibble = 0;
+  renderHexEditor();
+  ensureHexCursorVisible();
+}
+
+function revertHex() {
+  const hex = state.hex;
+  if (!hex.open || hex.loading || hex.saving || hex.modified.size === 0) return;
+  hex.bytes.set(hex.original);
+  hex.modified.clear();
+  hex.undo = [];
+  hex.redo = [];
+  hex.search.matches = [];
+  hex.search.current = -1;
+  hex.search.searched = false;
+  hex.nibble = 0;
+  hex.note = 'Reverted to saved bytes';
+  hex.noteError = false;
+  renderHexEditor();
+  ensureHexCursorVisible();
+}
+
+function hexSelectAt(index: number, mode: 'hex' | 'ascii', nibble: 0 | 1, extend: boolean) {
+  const hex = state.hex;
+  if (!hex.open || hex.loading || hex.saving || hex.bytes.length === 0) return;
+  const clamped = Math.max(0, Math.min(hex.bytes.length - 1, index));
+  hex.cursor = clamped;
+  if (!extend) hex.anchor = clamped;
+  hex.mode = mode;
+  hex.nibble = mode === 'hex' ? nibble : 0;
+  renderHexEditor();
+}
+
+function hexMoveCursor(index: number, extend: boolean) {
+  const hex = state.hex;
+  if (!hex.open || hex.loading || hex.saving || hex.bytes.length === 0) return;
+  const next = Math.max(0, Math.min(hex.bytes.length - 1, index));
+  const changed = next !== hex.cursor || (!extend && hex.anchor !== next);
+  hex.cursor = next;
+  if (!extend) hex.anchor = next;
+  hex.nibble = 0;
+  if (!changed) return;
+  renderHexEditor();
+  ensureHexCursorVisible();
+}
+
+function hexTypeHex(digit: string) {
+  const hex = state.hex;
+  if (!hex.open || hex.loading || hex.saving || hex.bytes.length === 0) return;
+  const value = parseInt(digit, 16);
+  const index = hex.cursor;
+  const old = hex.bytes[index];
+  if (hex.nibble === 0) {
+    hexWriteByte(index, (value << 4) | (old & 0x0f));
+    hex.nibble = 1;
+  } else {
+    hexWriteByte(index, (old & 0xf0) | value);
+    hex.nibble = 0;
+    if (index + 1 < hex.bytes.length) hex.cursor = index + 1;
+  }
+  hex.anchor = hex.cursor;
+  renderHexEditor();
+  ensureHexCursorVisible();
+}
+
+function hexTypeAscii(code: number) {
+  const hex = state.hex;
+  if (!hex.open || hex.loading || hex.saving || hex.bytes.length === 0) return;
+  const index = hex.cursor;
+  hexWriteByte(index, code);
+  if (index + 1 < hex.bytes.length) hex.cursor = index + 1;
+  hex.anchor = hex.cursor;
+  hex.nibble = 0;
+  renderHexEditor();
+  ensureHexCursorVisible();
+}
+
+function hexHitFromEvent(event: Event): { index: number; mode: 'hex' | 'ascii'; nibble: 0 | 1 } | null {
+  const target = event.target as HTMLElement | null;
+  const byteEl = target?.closest<HTMLElement>('.hex-byte, .hex-char');
+  if (!byteEl || !els.hexRows!.contains(byteEl)) return null;
+  const index = Number(byteEl.dataset.index);
+  if (!Number.isFinite(index)) return null;
+  const isAscii = byteEl.classList.contains('hex-char');
+  let nibble: 0 | 1 = 0;
+  if (!isAscii) {
+    const nibbleAttr = target?.closest<HTMLElement>('[data-nibble]')?.dataset.nibble;
+    nibble = nibbleAttr === '1' ? 1 : 0;
+  }
+  return { index, mode: isAscii ? 'ascii' : 'hex', nibble };
+}
+
+function hexParsePattern(mode: 'hex' | 'text', query: string): Uint8Array | null {
+  if (mode === 'hex') {
+    const cleaned = query.replace(/0x/gi, '').replace(/[\s,:_-]+/g, '');
+    if (!cleaned || cleaned.length % 2 !== 0 || /[^0-9a-fA-F]/.test(cleaned)) return null;
+    const out = new Uint8Array(cleaned.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+  if (!query) return null;
+  return new TextEncoder().encode(query);
+}
+
+function hexFindMatches(pattern: Uint8Array): number[] {
+  const bytes = state.hex.bytes;
+  const matches: number[] = [];
+  if (!pattern.length || pattern.length > bytes.length) return matches;
+  const first = pattern[0];
+  const lastStart = bytes.length - pattern.length;
+  for (let i = 0; i <= lastStart && matches.length < 20000; i++) {
+    if (bytes[i] !== first) continue;
+    let ok = true;
+    for (let j = 1; j < pattern.length; j++) {
+      if (bytes[i + j] !== pattern[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) matches.push(i);
+  }
+  return matches;
+}
+
+function hexSearchStep(direction: 1 | -1) {
+  const hex = state.hex;
+  if (!hex.open || hex.loading || !hex.bytes.length) return;
+  const query = (els.hexSearchInput as HTMLInputElement).value;
+  const mode: 'hex' | 'text' = (els.hexSearchMode as HTMLSelectElement).value === 'text' ? 'text' : 'hex';
+  const pattern = hexParsePattern(mode, query);
+  if (!pattern) {
+    hex.search = { mode, query, matches: [], current: -1, searched: false };
+    hex.note = mode === 'hex'
+      ? 'Enter hex bytes as pairs, e.g. 7F 45 4C 46'
+      : 'Enter text to find';
+    hex.noteError = true;
+    renderHexEditor();
+    return;
+  }
+
+  const queryChanged = hex.search.query !== query || hex.search.mode !== mode;
+  if (queryChanged || !hex.search.searched) {
+    const matches = hexFindMatches(pattern);
+    hex.search = { mode, query, matches, current: -1, searched: true };
+    if (matches.length === 0) {
+      hex.note = 'Not found';
+      hex.noteError = true;
+      renderHexEditor();
+      return;
+    }
+    let index = -1;
+    if (direction > 0) {
+      index = matches.findIndex((offset) => offset >= hex.cursor);
+      if (index < 0) index = 0;
+    } else {
+      for (let i = matches.length - 1; i >= 0; i--) {
+        if (matches[i] <= hex.cursor) {
+          index = i;
+          break;
+        }
+      }
+      if (index < 0) index = matches.length - 1;
+    }
+    hex.search.current = index;
+  } else if (hex.search.matches.length === 0) {
+    hex.note = 'Not found';
+    hex.noteError = true;
+    renderHexEditor();
+    return;
+  } else {
+    hex.search.current = (hex.search.current + direction + hex.search.matches.length) % hex.search.matches.length;
+  }
+
+  const matchStart = hex.search.matches[hex.search.current];
+  const matchEnd = Math.min(hex.bytes.length - 1, matchStart + pattern.length - 1);
+  hex.cursor = matchStart;
+  hex.anchor = matchEnd;
+  hex.mode = 'hex';
+  hex.nibble = 0;
+  hex.note = `Match at 0x${matchStart.toString(16).toUpperCase().padStart(8, '0')}`;
+  hex.noteError = false;
+  renderHexEditor();
+  ensureHexCursorVisible();
+}
+
+function hexGotoOffset() {
+  const hex = state.hex;
+  if (!hex.open || hex.loading) return;
+  const raw = (els.hexGoto as HTMLInputElement).value.trim().replace(/^0x/i, '').replace(/[\s_]/g, '');
+  if (!/^[0-9a-fA-F]+$/.test(raw)) {
+    hex.note = 'Enter a hex offset, e.g. 0x1A0';
+    hex.noteError = true;
+    renderHexEditor();
+    return;
+  }
+  const offset = parseInt(raw, 16);
+  if (!hex.bytes.length || !Number.isFinite(offset) || offset < 0 || offset >= hex.bytes.length) {
+    const last = Math.max(0, hex.bytes.length - 1).toString(16).toUpperCase();
+    hex.note = `Offset is outside the file (0x0–0x${last})`;
+    hex.noteError = true;
+    renderHexEditor();
+    return;
+  }
+  hex.cursor = offset;
+  hex.anchor = offset;
+  hex.mode = 'hex';
+  hex.nibble = 0;
+  hex.note = '';
+  hex.noteError = false;
+  renderHexEditor();
+  ensureHexCursorVisible();
+  els.hexViewport!.focus();
+}
+
+async function saveHexFile() {
+  const hex = state.hex;
+  if (!hex.open || hex.loading || hex.saving || !hex.target || hex.modified.size === 0) return;
+  const session = hex;
+  const target = hex.target;
+  hex.saving = true;
+  hex.note = 'Saving…';
+  hex.noteError = false;
+  renderHexEditor();
+
+  try {
+    const dataBase64 = bytesToBase64(hex.bytes);
+    if (target.kind === 'apk') {
+      await invoke('apk_write_hex', { path: target.path, entry: target.entry, dataBase64 });
+    } else {
+      await invoke('write_hex_file', { path: target.path, dataBase64 });
+    }
+    if (state.hex !== session) return;
+    session.original = session.bytes.slice();
+    session.modified.clear();
+    session.note = target.kind === 'apk' ? 'Saved into the apk archive' : '';
+    session.noteError = false;
+  } catch (err) {
+    if (state.hex !== session) return;
+    session.note = errorText(err);
+    session.noteError = true;
+  } finally {
+    if (state.hex === session) {
+      session.saving = false;
+      renderHexEditor();
+    }
+  }
+}
+
+function openHexExternally() {
+  const target = state.hex.target;
+  if (!target || target.kind !== 'disk') return;
+  invoke('open_image', { path: target.path }).catch((err) => alertError(err));
 }
 
 // ─── Подсветка синтаксиса ──────────────────────────────────────────────
@@ -4757,7 +6254,7 @@ function toggleAllPendingDexes() {
 /// остаётся открыт с подсказкой: выбор запоминается до следующего запуска.
 async function requestOpenDexEditor(apkPath: string, dexName?: string) {
   if (!state.currentProject) return;
-  if (!confirmEditorDiscard()) return;
+  if (!(await confirmEditorDiscard())) return;
 
   let dexes: any[];
   try {
@@ -4771,11 +6268,11 @@ async function requestOpenDexEditor(apkPath: string, dexName?: string) {
     return;
   }
   if (dexes.length === 0) {
-    alert('This apk has no dex files.');
+    await uiAlert('This apk has no dex files.');
     return;
   }
   if (dexName && !dexes.some((dex: any) => String(dex.name) === dexName)) {
-    alert(`${dexName} was not found in ${apkPath.split(/[\\/]/).pop() || apkPath}.`);
+    await uiAlert(`${dexName} was not found in ${apkPath.split(/[\\/]/).pop() || apkPath}.`);
     return;
   }
 
@@ -4877,14 +6374,18 @@ function dexEditorDirty(): boolean {
   return unsavedDexBuffers().length > 0;
 }
 
-function confirmDexDiscard(): boolean {
+async function confirmDexDiscard(): Promise<boolean> {
   const unsaved = unsavedDexBuffers();
   if (unsaved.length === 0) return true;
 
   const what = unsaved.length === 1
     ? dexClassSimpleName(unsaved[0].classPath)
     : `${unsaved.length} classes`;
-  return confirm(`Unsaved smali edits in ${what}.\n\nDiscard them?`);
+  return uiConfirm(`Unsaved smali edits in ${what}.\n\nDiscard them?`, {
+    title: 'Unsaved changes',
+    confirmLabel: 'Discard',
+    danger: true,
+  });
 }
 
 function dexClassSimpleName(classPath: string): string {
@@ -5460,6 +6961,7 @@ async function openDexEditor(apkPath: string, dexNames?: string[], primary?: str
   renderDexLoading();
 
   const projectName = state.currentProject.name;
+
   const current = () => token === state.dex.token && state.dex.open;
   const backgrounded = () => dexBackgroundedToken === token;
 
@@ -5579,17 +7081,17 @@ function backgroundDexOperation() {
 
 function restoreDexTask(projectName: string, apkPath: string, dexes?: string[], primary?: string) {
   if (!state.currentProject || state.currentProject.name !== projectName) {
-    alert(`Open the project “${projectName}” to return to this task.`);
+    void uiAlert(`Open the project “${projectName}” to return to this task.`);
     return;
   }
   if (state.dex.open) return;
   void openDexEditor(apkPath, dexes, primary);
 }
 
-function closeDexEditor() {
+async function closeDexEditor() {
   if (!state.dex.open) return;
   if (state.dex.loading || state.dex.building || state.dex.saving) return;
-  if (!confirmDexDiscard()) return;
+  if (!(await confirmDexDiscard())) return;
 
   cancelDexCloseCleanup();
   resetDexEditorState();
@@ -6228,7 +7730,7 @@ async function buildDexApk() {
   const prompt = unsaved > 0
     ? `Save ${unsaved === 1 ? '1 class edit' : `${unsaved} class edits`} and rebuild ${apkName}?\n\nThe original apk will be replaced.`
     : `Rebuild ${apkName} from the edited smali?\n\nThe original apk will be replaced.`;
-  if (!confirm(prompt)) return;
+  if (!(await uiConfirm(prompt, { title: 'Rebuild apk', confirmLabel: 'Rebuild' }))) return;
 
   const current = () => token === state.dex.token && state.dex.open;
   const backgrounded = () => dexBackgroundedToken === token;
@@ -6298,12 +7800,15 @@ async function buildDexApk() {
 async function buildApk() {
   const source = state.explorerSection;
   if (!source || (source.kind !== 'smali' && source.kind !== 'apk')) return;
-  if (!confirmEditorDiscard()) return;
+  if (!(await confirmEditorDiscard())) return;
 
   const apkPath = source.kind === 'apk' ? source.path : source.apkPath;
   if (!apkPath) return;
   const apkName = apkPath.split(/[\\/]/).pop() || apkPath;
-  if (!confirm(`Rebuild ${apkName} from the edited smali, resources and XML?\n\nThe original apk will be replaced.`)) {
+  if (!(await uiConfirm(`Rebuild ${apkName} from the edited smali, resources and XML?\n\nThe original apk will be replaced.`, {
+    title: 'Rebuild apk',
+    confirmLabel: 'Rebuild',
+  }))) {
     return;
   }
 
@@ -6316,7 +7821,7 @@ async function buildApk() {
       projectName: state.currentProject?.name,
       path: apkPath,
     });
-    alert(`Rebuilt ${apkName} · ${formatSize(result.size)}`);
+    await uiAlert(`Rebuilt ${apkName} · ${formatSize(result.size)}`);
   } catch (err) {
     console.error('Failed to build apk:', err);
     alertError(err);
@@ -6354,7 +7859,7 @@ async function loadResourceTable(mode: 'apk' | 'arsc', targetPath: string, table
 async function openApkResources() {
   const apk = state.explorerSection;
   if (!apk || apk.kind !== 'apk') return;
-  if (!confirmResourcesDiscard()) return;
+  if (!(await confirmResourcesDiscard())) return;
 
   beginApkProgress();
   try {
@@ -6377,7 +7882,7 @@ async function openApkResources() {
 /// собирает его обратно в исходный `.arsc`.
 async function openStandaloneArsc(path: string) {
   if (!state.currentProject || !path) return;
-  if (!confirmResourcesDiscard()) return;
+  if (!(await confirmResourcesDiscard())) return;
 
   beginApkProgress();
   try {
@@ -6484,9 +7989,13 @@ function setResourceNote(text: string, error = false) {
   }
 }
 
-function confirmResourcesDiscard(): boolean {
+async function confirmResourcesDiscard(): Promise<boolean> {
   if (!resourceEditorDirty()) return true;
-  if (!confirm('resources.arsc has unsaved changes.\n\nDiscard them?')) return false;
+  if (!(await uiConfirm('resources.arsc has unsaved changes.\n\nDiscard them?', {
+    title: 'Unsaved changes',
+    confirmLabel: 'Discard',
+    danger: true,
+  }))) return false;
   if (state.resources.saved) {
     try {
       state.resources.data = JSON.parse(state.resources.saved);
@@ -6562,9 +8071,9 @@ function commitResourceDraft(): boolean {
 }
 
 function renderResourcesCrumbs() {
-  const parts: Array<{ name: string; click?: () => void }> = [{ name: 'resources', click: openResourceRoot }];
+  const parts: Array<{ name: string; click?: () => void }> = [{ name: 'resources', click: () => void openResourceRoot() }];
   const pkg = state.resources.packageIndex === null ? null : resourcePackages()[state.resources.packageIndex];
-  if (pkg) parts.push({ name: pkg.package_name || `package_${pkg.package_id}`, click: () => openResourcePackage(state.resources.packageIndex!) });
+  if (pkg) parts.push({ name: pkg.package_name || `package_${pkg.package_id}`, click: () => void openResourcePackage(state.resources.packageIndex!) });
   const type = state.resources.typeKey && state.resources.packageIndex !== null
     ? resourceTypes(state.resources.packageIndex).find((item) => item.key === state.resources.typeKey) : null;
   if (type) parts.push({ name: type.name });
@@ -6618,11 +8127,11 @@ function renderResources(animate?: ListEnterDirection) {
   if (packageIndex === null) {
     const packages = resourcePackages().map((pkg, index) => ({ pkg, index })).filter(({ pkg }) => !needle || String(pkg.package_name).toLowerCase().includes(needle));
     list.innerHTML = packages.map(({ pkg, index }) => `<button class="resources-row" data-package="${index}" type="button"><span class="explorer-row-icon">${ICON_FOLDER}</span><span class="explorer-row-name">${escapeHtml(pkg.package_name || `package_${pkg.package_id}`)}</span><span class="explorer-row-size">0x${Number(pkg.package_id).toString(16)}</span></button>`).join('') || '<div class="explorer-empty">No resource packages found</div>';
-    list.querySelectorAll('[data-package]').forEach((row) => row.addEventListener('click', () => openResourcePackage(Number((row as HTMLElement).dataset.package))));
+    list.querySelectorAll('[data-package]').forEach((row) => row.addEventListener('click', () => void openResourcePackage(Number((row as HTMLElement).dataset.package))));
   } else if (!type) {
     const types = resourceTypes(packageIndex).filter((item) => !needle || item.name.toLowerCase().includes(needle));
     list.innerHTML = types.map((item) => `<button class="resources-row" data-type="${item.key}" type="button"><span class="explorer-row-icon">${ICON_FOLDER}</span><span class="explorer-row-name">${escapeHtml(item.name)}</span><span class="explorer-row-size">type ${item.id}</span></button>`).join('') || '<div class="explorer-empty">No resource types found</div>';
-    list.querySelectorAll('[data-type]').forEach((row) => row.addEventListener('click', () => openResourceType((row as HTMLElement).dataset.type!)));
+    list.querySelectorAll('[data-type]').forEach((row) => row.addEventListener('click', () => void openResourceType((row as HTMLElement).dataset.type!)));
   } else {
     const pkg = resourcePackages()[packageIndex];
     const entries = (type.type.entries || []).map((entry: any, entryIndex: number) => ({ entry, entryIndex }))
@@ -6631,7 +8140,7 @@ function renderResources(animate?: ListEnterDirection) {
       const selected = state.resources.selected?.entryIndex === entryIndex && state.resources.selected?.typeIndex === type.typeIndex && state.resources.selected?.specIndex === type.specIndex;
       return `<button class="resources-row${selected ? ' selected' : ''}" data-entry="${entryIndex}" type="button"><span class="explorer-row-icon">${ICON_RESOURCE}</span><span class="explorer-row-name">${escapeHtml(entry.entry_name || `entry_${entry.id}`)}</span><span class="explorer-row-size">${resourceId(pkg, type.type, entry)}</span></button>`;
     }).join('') || '<div class="explorer-empty">No entries match this filter</div>';
-    list.querySelectorAll('[data-entry]').forEach((row) => row.addEventListener('click', () => selectResourceEntry({ packageIndex, specIndex: type.specIndex, typeIndex: type.typeIndex, entryIndex: Number((row as HTMLElement).dataset.entry) })));
+    list.querySelectorAll('[data-entry]').forEach((row) => row.addEventListener('click', () => void selectResourceEntry({ packageIndex, specIndex: type.specIndex, typeIndex: type.typeIndex, entryIndex: Number((row as HTMLElement).dataset.entry) })));
   }
   if (animate) animateListEnter(list, animate);
   renderResourceDetail();
@@ -6684,8 +8193,8 @@ function resourceLevel(): number {
   return state.resources.typeKey ? 2 : 1;
 }
 
-function openResourceRoot() {
-  if (!confirmResourcesDiscard()) return;
+async function openResourceRoot() {
+  if (!(await confirmResourcesDiscard())) return;
   const before = resourceLevel();
   state.resources.packageIndex = null;
   state.resources.typeKey = null;
@@ -6693,8 +8202,8 @@ function openResourceRoot() {
   renderResources(before > 0 ? 'back' : 'fade');
 }
 
-function openResourcePackage(index: number) {
-  if (!confirmResourcesDiscard()) return;
+async function openResourcePackage(index: number) {
+  if (!(await confirmResourcesDiscard())) return;
   const before = resourceLevel();
   state.resources.packageIndex = index;
   state.resources.typeKey = null;
@@ -6702,16 +8211,16 @@ function openResourcePackage(index: number) {
   renderResources(before < 1 ? 'forward' : before > 1 ? 'back' : 'fade');
 }
 
-function openResourceType(key: string) {
-  if (!confirmResourcesDiscard()) return;
+async function openResourceType(key: string) {
+  if (!(await confirmResourcesDiscard())) return;
   const before = resourceLevel();
   state.resources.typeKey = key;
   state.resources.selected = null;
   renderResources(before < 2 ? 'forward' : 'fade');
 }
 
-function selectResourceEntry(location: ResourceLocation) {
-  if (!confirmResourcesDiscard()) return;
+async function selectResourceEntry(location: ResourceLocation) {
+  if (!(await confirmResourcesDiscard())) return;
   state.resources.selected = location;
   renderResources();
 }
@@ -6720,9 +8229,9 @@ function showResourcesOverlay() {
   els.resourcesOverlay!.classList.add('active');
 }
 
-function closeResources() {
+async function closeResources() {
   if (state.resources.building) return;
-  if (!confirmResourcesDiscard()) return;
+  if (!(await confirmResourcesDiscard())) return;
   state.resources = emptyResourceState();
   els.resourcesOverlay!.classList.remove('active');
 }
@@ -6899,13 +8408,17 @@ function renameSelectedResource() {
 
 /// Удаляет ресурс из всех конфигураций типа и убирает его флаг из spec:
 /// оставленный ID в spec_flags сломал бы сборку таблицы.
-function deleteSelectedResource() {
+async function deleteSelectedResource() {
   const info = selectedResourceEntry();
   if (!info) return;
   const name = info.entry.entry_name || `entry_${info.entry.id}`;
   const id = Number(info.entry.id);
   const resId = resourceId(info.pkg, info.type, info.entry);
-  if (!confirm(`Delete resource "${name}" (${resId}) from every configuration?`)) return;
+  if (!(await uiConfirm(`Delete resource "${name}" (${resId}) from every configuration?`, {
+    title: 'Delete resource',
+    confirmLabel: 'Delete',
+    danger: true,
+  }))) return;
 
   const spec = info.pkg.specs[info.specIndex];
   let removed = 0;
@@ -6930,7 +8443,7 @@ async function resetResources() {
   const mode = state.resources.mode;
   const targetPath = state.resources.targetPath;
   if (!state.resources.path || !targetPath || state.resources.building) return;
-  if (!confirmResourcesDiscard()) return;
+  if (!(await confirmResourcesDiscard())) return;
 
   beginApkProgress();
   try {
@@ -7006,7 +8519,7 @@ async function buildResources() {
   const prompt = mode === 'arsc'
     ? `Pack ${name} from the edited resource table?\n\nThe original .arsc will be replaced.`
     : `Rebuild ${name} from the edited resource table?\n\nThe original apk will be replaced.`;
-  if (!confirm(prompt)) return;
+  if (!(await uiConfirm(prompt, { title: 'Rebuild apk', confirmLabel: 'Rebuild' }))) return;
   if (resourceDirty() && !(await writeResourcesTable(false))) return;
   if (state.resources !== resources) return;
 
@@ -7074,12 +8587,12 @@ async function restoreResourcesTask(
   tablePath: string,
 ) {
   if (!state.currentProject || state.currentProject.name !== projectName) {
-    alert(`Open the project “${projectName}” to return to this task.`);
+    void uiAlert(`Open the project “${projectName}” to return to this task.`);
     return;
   }
   if (state.resources.building) return;
   if (els.resourcesOverlay?.classList.contains('active') && state.resources.path === tablePath) return;
-  if (!confirmResourcesDiscard()) return;
+  if (!(await confirmResourcesDiscard())) return;
 
   try {
     await loadResourceTable(mode, targetPath, tablePath);
@@ -7276,7 +8789,11 @@ async function saveEditor() {
 async function resetEditorXml() {
   const meta = state.editor.xml;
   if (!meta || !state.editor.readable || !state.currentProject) return;
-  if (!confirm(`Reset ${state.editor.name} from the apk?\n\nSaved edits to this XML entry will be discarded.`)) return;
+  if (!(await uiConfirm(`Reset ${state.editor.name} from the apk?\n\nSaved edits to this XML entry will be discarded.`, {
+    title: 'Reset XML',
+    confirmLabel: 'Reset',
+    danger: true,
+  }))) return;
 
   beginApkProgress();
   try {
@@ -7971,7 +9488,7 @@ function showSelinuxOverlay() {
 
 function restoreSelinuxCheckerTask(projectName: string) {
   if (!state.currentProject || state.currentProject.name !== projectName) {
-    alert(`Open the project “${projectName}” to return to this task.`);
+    void uiAlert(`Open the project “${projectName}” to return to this task.`);
     return;
   }
   showSelinuxOverlay();
@@ -7979,7 +9496,7 @@ function restoreSelinuxCheckerTask(projectName: string) {
 
 function restoreSelinuxPlanTask(projectName: string) {
   if (!state.currentProject || state.currentProject.name !== projectName) {
-    alert(`Open the project “${projectName}” to return to this task.`);
+    void uiAlert(`Open the project “${projectName}” to return to this task.`);
     return;
   }
   showSelinuxOverlay();
@@ -7992,7 +9509,7 @@ function restoreSelinuxPlanTask(projectName: string) {
 
 function restoreSelinuxApplyTask(projectName: string) {
   if (!state.currentProject || state.currentProject.name !== projectName) {
-    alert(`Open the project “${projectName}” to return to this task.`);
+    void uiAlert(`Open the project “${projectName}” to return to this task.`);
     return;
   }
   showSelinuxOverlay();
@@ -8274,9 +9791,7 @@ function taskForCommand(
       const format = String(a.format || '').toUpperCase() || 'IMAGE';
       let detail = format;
       if (format === 'EROFS') {
-        detail += a.compress === false
-          ? ' · no compression'
-          : ` · lz4hc level ${a.compressionLevel ?? 9}`;
+        detail += ` · lz4hc level ${a.compressionLevel ?? 9}`;
       }
       return {
         title: `Pack ${a.outputName || 'section'}`,
@@ -8666,7 +10181,7 @@ function updateTaskItemView(view: TaskItemView, task: KitchenTask): boolean {
   }
 
   const date = new Date(task.startedAt);
-  const elapsed = formatElapsed(task.finishedAt ?? Date.now() - task.startedAt);
+  const elapsed = formatElapsed((task.finishedAt ?? Date.now()) - task.startedAt);
   const time = task.status === 'running'
     ? elapsed
     : `${elapsed} · ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
@@ -8866,7 +10381,7 @@ function isCancelledError(err: unknown): boolean {
 /// Ошибки пользователя: отмена задачи — не ошибка, о ней не сообщаем.
 function alertError(err: unknown) {
   if (isCancelledError(err)) return;
-  alert(errorText(err));
+  void uiAlert(errorText(err), 'Error');
 }
 
 function escapeHtml(text: string) {
@@ -8908,7 +10423,7 @@ function animateListEnter(list: HTMLElement, direction: ListEnterDirection) {
 // ─── Event Listeners ──────────────────────────────────────────────────
 function setupEventListeners() {
   document.querySelectorAll('.nav-tab').forEach((tab) => {
-    tab.addEventListener('click', () => {
+    tab.addEventListener('click', async () => {
       const viewName = (tab as HTMLElement).dataset.tab as ViewName;
       if (!(viewName in VIEW_IDS)) return;
 
@@ -8922,7 +10437,7 @@ function setupEventListeners() {
         && !state.currentProject
       ) return;
 
-      if (!confirmEditorDiscard()) return;
+      if (!(await confirmEditorDiscard())) return;
 
       switchView(viewName);
       if (viewName === 'projects') {
@@ -9117,10 +10632,72 @@ function setupEventListeners() {
     }
   });
 
-  els.btnCancelFolderPicker!.addEventListener('click', () => closeFolderPicker(null));
-  els.btnConfirmFolderPicker!.addEventListener('click', () => closeFolderPicker(folderPickerPath));
-  els.modalFolderPicker!.addEventListener('click', (e) => {
-    if (e.target === els.modalFolderPicker) closeFolderPicker(null);
+  els.btnPickerCancel!.addEventListener('click', () => closePicker(false));
+  els.btnPickerClose!.addEventListener('click', () => closePicker(false));
+  els.btnPickerConfirm!.addEventListener('click', () => closePicker(true));
+  els.modalPicker!.addEventListener('click', (e) => {
+    if (e.target === els.modalPicker) closePicker(false);
+  });
+  els.btnPickerUp!.addEventListener('click', () => {
+    if (!pickerBusy && pickerPath && pickerParent && pickerParent !== pickerPath) {
+      void loadPickerDir(pickerParent);
+    }
+  });
+  els.pickerPlaces!.addEventListener('click', (e) => {
+    const button = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.picker-place[data-place-index]');
+    if (!button) return;
+    const place = pickerPlaces[Number(button.dataset.placeIndex)];
+    if (place) void loadPickerDir(place.path);
+  });
+  els.pickerCrumbs!.addEventListener('click', (e) => {
+    const button = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.picker-crumb[data-crumb-index]');
+    if (!button) return;
+    const crumb = pickerCrumbPaths[Number(button.dataset.crumbIndex)];
+    if (crumb?.path && crumb.path !== pickerPath) void loadPickerDir(crumb.path);
+  });
+  (els.pickerSearch as HTMLInputElement).addEventListener('input', () => {
+    pickerSearch = (els.pickerSearch as HTMLInputElement).value;
+    if (pickerPath) renderPickerEntries(null);
+  });
+  els.pickerList!.addEventListener('click', (e) => {
+    // Второй клик двойного нажатия не должен повторно переходить в папку
+    // или дважды переключать файл: его обрабатывает только dblclick.
+    if (e.detail > 1) return;
+    const row = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.picker-row[data-entry-index]');
+    if (!row) return;
+    const entry = pickerEntries[Number(row.dataset.entryIndex)];
+    if (!entry) return;
+    if (entry.isDir) {
+      void loadPickerDir(entry.path);
+      return;
+    }
+    if (pickerMode !== 'file') return;
+    if (pickerMultiple) {
+      if (pickerSelected.has(entry.path)) pickerSelected.delete(entry.path);
+      else pickerSelected.add(entry.path);
+    } else {
+      pickerSelected.clear();
+      pickerSelected.add(entry.path);
+    }
+    updatePickerSelectionRows();
+    updatePickerUi();
+  });
+  els.pickerList!.addEventListener('dblclick', (e) => {
+    const row = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.picker-row[data-entry-index]');
+    if (!row) return;
+    const entry = pickerEntries[Number(row.dataset.entryIndex)];
+    if (!entry || entry.isDir || pickerMode !== 'file' || pickerMultiple) return;
+    pickerSelected.clear();
+    pickerSelected.add(entry.path);
+    updatePickerSelectionRows();
+    updatePickerUi();
+    closePicker(true);
+  });
+
+  els.btnMessageCancel!.addEventListener('click', () => closeMessageDialog(false));
+  els.btnMessageConfirm!.addEventListener('click', () => closeMessageDialog(true));
+  els.modalMessage!.addEventListener('click', (e) => {
+    if (e.target === els.modalMessage) closeMessageDialog(false);
   });
 
   (els.inputProjectName as HTMLInputElement).addEventListener('keydown', (e) => {
@@ -9129,8 +10706,8 @@ function setupEventListeners() {
     }
   });
 
-  els.btnBackProjects!.addEventListener('click', () => {
-    if (!confirmEditorDiscard()) return;
+  els.btnBackProjects!.addEventListener('click', async () => {
+    if (!(await confirmEditorDiscard())) return;
     state.currentProject = null;
     updateStorageLabel('');
     resetExplorer();
@@ -9138,11 +10715,26 @@ function setupEventListeners() {
   });
 
   els.btnImportImages!.addEventListener('click', importImages);
-  els.btnImportFolder!.addEventListener('click', importImages);
+  els.btnImportFolder!.addEventListener('click', importFolder);
   els.btnChangeLocation!.addEventListener('click', changeProjectLocation);
   els.btnSelectAllImages?.addEventListener('click', toggleAllImageSelection);
   els.btnUnpackSelectedImages?.addEventListener('click', () => {
     void unpackSelectedImages();
+  });
+  els.btnSelectAllSections?.addEventListener('click', () => {
+    const names = state.sections
+      .map((section: any) => String(section?.name || ''))
+      .filter(Boolean);
+    const allSelected = names.length > 0 && names.every((name) => state.sectionSelection.has(name));
+    if (allSelected) state.sectionSelection.clear();
+    else for (const name of names) state.sectionSelection.add(name);
+    renderSections();
+  });
+  els.btnPackSelectedSections?.addEventListener('click', () => {
+    const selected = state.sections.filter((section: any) =>
+      state.sectionSelection.has(String(section?.name || '')),
+    );
+    if (selected.length) openPackDialog(selected);
   });
 
   els.modalCreateProject!.addEventListener('click', (e) => {
@@ -9230,6 +10822,8 @@ function setupEventListeners() {
   });
 
   els.btnCancelPack!.addEventListener('click', () => {
+    packTargets = [];
+    closePackFormatMenu(false);
     els.modalPack!.classList.remove('active');
   });
 
@@ -9237,14 +10831,73 @@ function setupEventListeners() {
 
   els.modalPack!.addEventListener('click', (e) => {
     if (e.target === els.modalPack) {
+      packTargets = [];
+      closePackFormatMenu(false);
       els.modalPack!.classList.remove('active');
     }
   });
 
+  // Собственный выпадающий список формата упаковки.
+  els.packFormatTrigger?.addEventListener('click', () => {
+    if (els.packFormat?.classList.contains('open')) closePackFormatMenu(false);
+    else openPackFormatMenu();
+  });
+  els.packFormatTrigger?.addEventListener('keydown', (e) => {
+    const open = !!els.packFormat?.classList.contains('open');
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) openPackFormatMenu();
+      else setPackFormatFocus(packFormatOpenOption + (e.key === 'ArrowDown' ? 1 : -1));
+      return;
+    }
+    if (e.key === 'Home' || e.key === 'End') {
+      if (!open) return;
+      e.preventDefault();
+      const count = els.packFormatMenu?.querySelectorAll<HTMLButtonElement>('.custom-select-option').length || 0;
+      if (count) setPackFormatFocus(e.key === 'Home' ? 0 : count - 1);
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (!open) {
+        openPackFormatMenu();
+        return;
+      }
+      const options = Array.from(els.packFormatMenu?.querySelectorAll<HTMLButtonElement>('.custom-select-option') || []);
+      const value = options[packFormatOpenOption]?.dataset.value;
+      if (value) selectPackFormat(value);
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (!open) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closePackFormatMenu(true);
+      return;
+    }
+    if (e.key === 'Tab') closePackFormatMenu(false);
+  });
+  els.packFormatMenu?.addEventListener('click', (e) => {
+    const option = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.custom-select-option[data-value]');
+    if (option?.dataset.value) selectPackFormat(option.dataset.value);
+  });
+  els.packFormatMenu?.addEventListener('mouseover', (e) => {
+    const option = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.custom-select-option');
+    const menu = els.packFormatMenu;
+    if (!option || !menu) return;
+    const options = Array.from(menu.querySelectorAll<HTMLButtonElement>('.custom-select-option'));
+    const index = options.indexOf(option);
+    if (index >= 0 && index !== packFormatOpenOption) setPackFormatFocus(index, false);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!els.packFormat?.classList.contains('open')) return;
+    if (e.target instanceof Node && els.packFormat.contains(e.target)) return;
+    closePackFormatMenu(false);
+  });
+
   // Сжатие и его уровень доступны только для EROFS.
-  (els.packFormat as HTMLSelectElement).addEventListener('change', updatePackCompressionUi);
-  (els.packCompress as HTMLInputElement).addEventListener('change', updatePackCompressionUi);
   (els.packCompressLevel as HTMLInputElement).addEventListener('input', updatePackCompressionUi);
+  (els.packCompressLevel as HTMLInputElement).addEventListener('change', triggerPackSliderSpring);
 
   (els.packOutput as HTMLInputElement).addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
@@ -9360,7 +11013,7 @@ function setupEventListeners() {
   // ─── Explorer ───────────────────────────────────────────────────────
   els.explorerSection!.addEventListener('change', () => {
     const key = (els.explorerSection as HTMLSelectElement).value;
-    selectExplorerSource(key);
+    void selectExplorerSource(key);
   });
 
   els.explorerSearch!.addEventListener('input', () => {
@@ -9377,6 +11030,241 @@ function setupEventListeners() {
   els.explorerBuild!.addEventListener('click', buildApk);
   els.explorerDex!.addEventListener('click', editDexFromExplorer);
 
+  // ─── Explorer: контекстное меню файла ──────────────────────────────
+  els.explorerContextHex?.addEventListener('click', () => {
+    const pending = pendingExplorerContext;
+    hideExplorerContextMenu();
+    if (!pending) return;
+    if (pending.inArchive) {
+      void openHexFile(
+        { kind: 'apk', path: pending.archivePath, entry: pending.path },
+        pending.name,
+        `${pending.archivePath} :: ${pending.path}`,
+      );
+    } else {
+      void openHexFile({ kind: 'disk', path: pending.path }, pending.name, pending.path);
+    }
+  });
+  els.explorerContextMenu?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      hideExplorerContextMenu();
+    }
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!els.explorerContextMenu || els.explorerContextMenu.classList.contains('hidden')) return;
+    if (!els.explorerContextMenu.contains(e.target as Node)) hideExplorerContextMenu();
+  });
+  window.addEventListener('blur', hideExplorerContextMenu);
+  window.addEventListener('resize', () => {
+    hideExplorerContextMenu();
+    if (state.hex.open) renderHexWindow();
+  });
+  els.explorerList?.addEventListener('scroll', hideExplorerContextMenu, { passive: true });
+
+  // ─── Hex editor ────────────────────────────────────────────────────
+  els.hexClose!.addEventListener('click', () => void closeHexEditor());
+  els.hexSave!.addEventListener('click', () => void saveHexFile());
+  els.hexRevert!.addEventListener('click', revertHex);
+  els.hexOpen!.addEventListener('click', openHexExternally);
+  els.hexGoto!.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      hexGotoOffset();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      els.hexViewport!.focus();
+    }
+  });
+  els.hexSearchInput!.addEventListener('input', () => {
+    const hex = state.hex;
+    hex.search.query = (els.hexSearchInput as HTMLInputElement).value;
+    hex.search.matches = [];
+    hex.search.current = -1;
+    hex.search.searched = false;
+    renderHexSearchCount();
+  });
+  els.hexSearchInput!.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      hexSearchStep(e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      els.hexViewport!.focus();
+    }
+  });
+  els.hexSearchMode!.addEventListener('change', () => {
+    const hex = state.hex;
+    hex.search.mode = (els.hexSearchMode as HTMLSelectElement).value === 'text' ? 'text' : 'hex';
+    hex.search.matches = [];
+    hex.search.current = -1;
+    hex.search.searched = false;
+    (els.hexSearchInput as HTMLInputElement).placeholder = hex.search.mode === 'hex'
+      ? 'DE AD BE EF'
+      : 'Text to find';
+    renderHexSearchCount();
+  });
+  els.hexViewport!.addEventListener('scroll', scheduleHexRender, { passive: true });
+  els.hexRows!.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const hit = hexHitFromEvent(e);
+    if (!hit) return;
+    e.preventDefault();
+    els.hexViewport!.focus();
+    hexSelectAt(hit.index, hit.mode, hit.nibble, e.shiftKey);
+    hexDragging = true;
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (!hexDragging) return;
+    const hex = state.hex;
+    if (!hex.open) {
+      hexDragging = false;
+      return;
+    }
+    const target = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+    const byteEl = target?.closest<HTMLElement>('.hex-byte, .hex-char');
+    if (!byteEl || !els.hexRows!.contains(byteEl)) return;
+    const index = Number(byteEl.dataset.index);
+    if (!Number.isFinite(index) || index === hex.cursor) return;
+    hex.cursor = index;
+    renderHexEditor();
+  });
+  document.addEventListener('mouseup', () => {
+    hexDragging = false;
+  });
+  els.hexViewport!.addEventListener('keydown', (e) => {
+    const hex = state.hex;
+    if (!hex.open) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      void closeHexEditor();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      void saveHexFile();
+      return;
+    }
+    if (hex.loading || hex.saving) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      hexUndo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+      e.preventDefault();
+      hexRedo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      els.hexSearchInput!.focus();
+      (els.hexSearchInput as HTMLInputElement).select();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      els.hexGoto!.focus();
+      (els.hexGoto as HTMLInputElement).select();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      if (hex.bytes.length === 0) return;
+      hex.cursor = 0;
+      hex.anchor = hex.bytes.length - 1;
+      hex.nibble = 0;
+      renderHexEditor();
+      ensureHexCursorVisible();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'Home' || e.key === 'End')) {
+      e.preventDefault();
+      if (hex.bytes.length === 0) return;
+      hex.nibble = 0;
+      hexMoveCursor(e.key === 'Home' ? 0 : hex.bytes.length - 1, e.shiftKey);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const total = hex.bytes.length;
+    if (total === 0) return;
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      hex.mode = hex.mode === 'hex' ? 'ascii' : 'hex';
+      hex.nibble = 0;
+      renderHexEditor();
+      return;
+    }
+    const shift = e.shiftKey;
+    const page = Math.max(
+      1,
+      Math.floor(
+        (els.hexViewport!.clientHeight - (els.hexColumns?.offsetHeight || HEX_HEADER_HEIGHT)) / HEX_ROW_HEIGHT,
+      ) - 1,
+    );
+    switch (e.key) {
+      case 'ArrowLeft':
+        e.preventDefault();
+        hex.nibble = 0;
+        hexMoveCursor(hex.cursor - 1, shift);
+        return;
+      case 'ArrowRight':
+        e.preventDefault();
+        hex.nibble = 0;
+        hexMoveCursor(hex.cursor + 1, shift);
+        return;
+      case 'ArrowUp':
+        e.preventDefault();
+        hexMoveCursor(hex.cursor - HEX_BYTES_PER_ROW, shift);
+        return;
+      case 'ArrowDown':
+        e.preventDefault();
+        hexMoveCursor(hex.cursor + HEX_BYTES_PER_ROW, shift);
+        return;
+      case 'PageUp':
+        e.preventDefault();
+        hexMoveCursor(hex.cursor - page * HEX_BYTES_PER_ROW, shift);
+        return;
+      case 'PageDown':
+        e.preventDefault();
+        hexMoveCursor(hex.cursor + page * HEX_BYTES_PER_ROW, shift);
+        return;
+      case 'Home':
+        e.preventDefault();
+        hex.nibble = 0;
+        hexMoveCursor(hex.cursor - (hex.cursor % HEX_BYTES_PER_ROW), shift);
+        return;
+      case 'End':
+        e.preventDefault();
+        hex.nibble = 0;
+        hexMoveCursor(
+          Math.min(total - 1, hex.cursor - (hex.cursor % HEX_BYTES_PER_ROW) + HEX_BYTES_PER_ROW - 1),
+          shift,
+        );
+        return;
+      case 'Backspace':
+        e.preventDefault();
+        hex.nibble = 0;
+        hexMoveCursor(hex.cursor - 1, shift);
+        return;
+    }
+    if (hex.mode === 'hex') {
+      if (/^[0-9a-fA-F]$/.test(e.key)) {
+        e.preventDefault();
+        hexTypeHex(e.key.toUpperCase());
+      }
+    } else if (e.key.length === 1) {
+      const code = e.key.charCodeAt(0);
+      if (code >= 0x20 && code <= 0x7e) {
+        e.preventDefault();
+        hexTypeAscii(code);
+      }
+    }
+  });
+
   // ─── Apk ────────────────────────────────────────────────────────────
   els.btnConfirmApkDex!.addEventListener('click', () => {
     void continuePendingDexOpen();
@@ -9392,9 +11280,9 @@ function setupEventListeners() {
   });
 
   // ─── Dex editor ────────────────────────────────────────────────────
-  els.dexClose!.addEventListener('click', closeDexEditor);
+  els.dexClose!.addEventListener('click', () => void closeDexEditor());
   els.dexLoadingBackground?.addEventListener('click', backgroundDexOperation);
-  els.dexLoadingClose!.addEventListener('click', closeDexEditor);
+  els.dexLoadingClose!.addEventListener('click', () => void closeDexEditor());
   els.dexSave!.addEventListener('click', () => {
     void saveDexClass();
   });
@@ -9491,7 +11379,7 @@ function setupEventListeners() {
     if (e.key === 'Escape') {
       e.preventDefault();
       if (state.dex.find.open) closeDexFind();
-      else closeDexEditor();
+      else void closeDexEditor();
       return;
     }
 
@@ -9568,7 +11456,7 @@ function setupEventListeners() {
       // Поиск закрывается раньше редактора: иначе закрытие окна
       // редактора спрятало бы панель поиска вместе с собой.
       if (state.find.open) closeFind();
-      else closeEditor();
+      else void closeEditor();
       return;
     }
 
@@ -9592,6 +11480,22 @@ function setupEventListeners() {
       syncTaskDockAria(false);
     }
 
+    if (els.modalMessage?.classList.contains('active')) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeMessageDialog(false);
+      }
+      return;
+    }
+
+    if (els.modalPicker?.classList.contains('active')) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closePicker(false);
+      }
+      return;
+    }
+
     if (els.modalDeleteSection?.classList.contains('active')) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -9604,14 +11508,6 @@ function setupEventListeners() {
       if (e.key === 'Escape') {
         e.preventDefault();
         closeDeleteProjectModal();
-      }
-      return;
-    }
-
-    if (els.modalFolderPicker!.classList.contains('active')) {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeFolderPicker(null);
       }
       return;
     }
@@ -9664,6 +11560,27 @@ function setupEventListeners() {
       return;
     }
 
+    if (state.hex.open) {
+      if (e.defaultPrevented) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void saveHexFile();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        els.hexSearchInput!.focus();
+        (els.hexSearchInput as HTMLInputElement).select();
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        void closeHexEditor();
+        return;
+      }
+      return;
+    }
+
     if (state.dex.open) {
       if (e.defaultPrevented) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -9679,7 +11596,7 @@ function setupEventListeners() {
       if (e.key === 'Escape') {
         e.preventDefault();
         if (state.dex.find.open) closeDexFind();
-        else closeDexEditor();
+        else void closeDexEditor();
         return;
       }
       return;
@@ -9693,7 +11610,7 @@ function setupEventListeners() {
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        closeResources();
+        void closeResources();
       }
       return;
     }
@@ -9728,7 +11645,7 @@ function setupEventListeners() {
   els.editorSave!.addEventListener('click', saveEditor);
   els.editorRevert!.addEventListener('click', revertEditor);
   els.editorReset?.addEventListener('click', () => void resetEditorXml());
-  els.editorClose!.addEventListener('click', closeEditor);
+  els.editorClose!.addEventListener('click', () => void closeEditor());
 
   els.editorOpen!.addEventListener('click', () => {
     if (!state.editor.path) return;
@@ -9767,17 +11684,17 @@ function setupEventListeners() {
     }
   });
   els.resourcesAdd!.addEventListener('click', addResourceEntry);
-  els.resourcesDelete!.addEventListener('click', deleteSelectedResource);
+  els.resourcesDelete!.addEventListener('click', () => void deleteSelectedResource());
   els.resourcesSave!.addEventListener('click', saveResources);
   els.resourcesReset!.addEventListener('click', resetResources);
   els.resourcesBuild!.addEventListener('click', buildResources);
   els.resourcesBackground?.addEventListener('click', backgroundResourcesBuild);
-  els.resourcesClose!.addEventListener('click', closeResources);
+  els.resourcesClose!.addEventListener('click', () => void closeResources());
 
   // Закрытие окна с несохранённым файлом: onCloseRequested спросил бы
   // пользователя про приложение целиком, а не про конкретный файл.
   window.addEventListener('beforeunload', (e) => {
-    if (!editorDirty() && !resourceEditorDirty() && !dexEditorDirty()) return;
+    if (!editorDirty() && !hexDirty() && !resourceEditorDirty() && !dexEditorDirty()) return;
     e.preventDefault();
     e.returnValue = '';
   });

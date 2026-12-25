@@ -46,12 +46,24 @@ pub struct PackProgressEvent {
     pub task_id: Option<u64>,
 }
 
-/// Один уровень каталогов для встроенного диалога выбора папки.
+/// Запись встроенного файлового диалога: папка или подходящий по фильтру файл.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FolderEntry {
+pub struct PickerEntry {
     pub name: String,
     pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// Быстрый переход в собственном окне выбора: домашняя папка, кухня,
+/// проект или корень диска.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickerPlace {
+    pub name: String,
+    pub path: String,
+    pub kind: String,
 }
 
 /// Реестр проектов: имя -> абсолютный путь к папке.
@@ -646,34 +658,140 @@ pub async fn list_section_dir(
     .map_err(|e| MagicError::Io(format!("List task failed: {}", e)))?
 }
 
-/// Каталоги на диске для внутреннего выбора папки. Файлы сознательно не
-/// возвращаются: этот диалог нужен только для назначения папки проекта.
+/// Каталоги и файлы для собственного файлового диалога: системные
+/// окна не используются, а фильтр по расширениям применяется на бэкенде.
 #[tauri::command]
-pub async fn list_folders(path: String) -> Result<(String, Vec<FolderEntry>)> {
+pub async fn list_picker_entries(
+    path: String,
+    extensions: Option<Vec<String>>,
+    folders_only: Option<bool>,
+) -> Result<(String, Vec<PickerEntry>)> {
     tauri::async_runtime::spawn_blocking(move || {
         let dir = PathBuf::from(&path);
         if !dir.is_dir() {
             return Err(MagicError::Io("Folder not found".into()));
         }
+        let folders_only = folders_only.unwrap_or(false);
+
+        let allowed: Option<BTreeSet<String>> = extensions.map(|list| {
+            list.into_iter()
+                .map(|ext| ext.trim_start_matches('.').to_lowercase())
+                .filter(|ext| !ext.is_empty())
+                .collect()
+        });
 
         let parent = dir.parent().unwrap_or(&dir).to_string_lossy().into_owned();
-        let mut folders = Vec::new();
+        let mut entries = Vec::new();
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
-            if !entry.file_type()?.is_dir() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
                 continue;
             }
+            let name = entry.file_name().to_string_lossy().into_owned();
             let child = entry.path();
-            folders.push(FolderEntry {
-                name: entry.file_name().to_string_lossy().into_owned(),
-                path: child.to_string_lossy().into_owned(),
-            });
+            if file_type.is_dir() {
+                entries.push(PickerEntry {
+                    name,
+                    path: child.to_string_lossy().into_owned(),
+                    is_dir: true,
+                    size: 0,
+                });
+            } else if file_type.is_file() && !folders_only {
+                if let Some(allowed) = &allowed {
+                    let ext = child
+                        .extension()
+                        .and_then(|value| value.to_str())
+                        .map(|value| value.to_lowercase())
+                        .unwrap_or_default();
+                    if !allowed.contains(&ext) {
+                        continue;
+                    }
+                }
+                entries.push(PickerEntry {
+                    name,
+                    path: child.to_string_lossy().into_owned(),
+                    is_dir: false,
+                    size: entry.metadata().map(|m| m.len()).unwrap_or(0),
+                });
+            }
         }
-        folders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        Ok((parent, folders))
+        entries.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        Ok((parent, entries))
     })
     .await
-    .map_err(|e| MagicError::Io(format!("Folder list task failed: {}", e)))?
+    .map_err(|e| MagicError::Io(format!("Picker list task failed: {}", e)))?
+}
+
+fn home_dir() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("HOME") {
+        if !home.is_empty() {
+            return Some(PathBuf::from(home));
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        if !profile.is_empty() {
+            return Some(PathBuf::from(profile));
+        }
+    }
+    match (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH")) {
+        (Some(drive), Some(path)) if !drive.is_empty() && !path.is_empty() => {
+            let mut combined = PathBuf::from(drive);
+            combined.push(PathBuf::from(path));
+            Some(combined)
+        }
+        _ => None,
+    }
+}
+
+/// Быстрые места для собственного окна выбора файлов и папок.
+#[tauri::command]
+pub async fn picker_places(project_name: Option<String>) -> Result<Vec<PickerPlace>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut places = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut push = |name: String, path: PathBuf, kind: &str| {
+            if !path.is_dir() {
+                return;
+            }
+            let path = path.to_string_lossy().into_owned();
+            if seen.insert(path.clone()) {
+                places.push(PickerPlace {
+                    name,
+                    path,
+                    kind: kind.to_string(),
+                });
+            }
+        };
+
+        if let Some(home) = home_dir() {
+            push("Home".into(), home, "home");
+        }
+        if let Ok(kitchen) = kitchen_dir() {
+            push("Kitchen".into(), kitchen.clone(), "kitchen");
+            if let Some(name) = project_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            {
+                if let Ok(project) = project_path(name) {
+                    push("Project".into(), project, "project");
+                }
+            }
+            if let Some(root) = kitchen.ancestors().last() {
+                push("Root".into(), root.to_path_buf(), "root");
+            }
+        }
+        Ok(places)
+    })
+    .await
+    .map_err(|e| MagicError::Io(format!("Picker places task failed: {}", e)))?
 }
 
 /// Открывает текстовый файл во встроенном редакторе.
@@ -691,6 +809,45 @@ pub async fn read_text_file(path: String) -> Result<crate::fs::explore::TextFile
 pub async fn write_text_file(path: String, content: String) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::fs::explore::write_text(&PathBuf::from(&path), &content)
+    })
+    .await
+    .map_err(|e| MagicError::WriteError(format!("Save task failed: {}", e)))?
+}
+
+/// Читает файл для HEX-редактора: байты в base64, без проверок на текст.
+#[tauri::command]
+pub async fn read_hex_file(path: String) -> Result<crate::fs::explore::HexFile> {
+    tauri::async_runtime::spawn_blocking(move || crate::fs::explore::read_hex(&PathBuf::from(path)))
+        .await
+        .map_err(|e| MagicError::Io(format!("Read task failed: {}", e)))?
+}
+
+/// Сохраняет байты из HEX-редактора на месте, не меняя права файла.
+#[tauri::command]
+pub async fn write_hex_file(path: String, data_base64: String) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::fs::explore::write_hex(&PathBuf::from(&path), &data_base64)
+    })
+    .await
+    .map_err(|e| MagicError::WriteError(format!("Save task failed: {}", e)))?
+}
+
+/// Читает запись внутри apk для HEX-редактора.
+#[tauri::command]
+pub async fn apk_read_hex(path: String, entry: String) -> Result<crate::fs::explore::HexFile> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::fs::apk::read_hex(&PathBuf::from(path), &entry)
+    })
+    .await
+    .map_err(|e| MagicError::Io(format!("Read task failed: {}", e)))?
+}
+
+/// Перезаписывает запись внутри apk, сохраняя остальные записи архива.
+#[tauri::command]
+pub async fn apk_write_hex(path: String, entry: String, data_base64: String) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = crate::fs::explore::decode_hex_data(&data_base64)?;
+        crate::fs::apk::write_entry_bytes(&PathBuf::from(&path), &entry, &bytes)
     })
     .await
     .map_err(|e| MagicError::WriteError(format!("Save task failed: {}", e)))?
@@ -807,8 +964,6 @@ pub async fn pack_section(
     input_dir: String,
     output_name: String,
     format: String,
-    use_fs_config: bool,
-    compress: bool,
     compression_level: Option<u8>,
     task_id: Option<u64>,
 ) -> Result<()> {
@@ -819,8 +974,6 @@ pub async fn pack_section(
                 input_dir,
                 output_name,
                 format,
-                use_fs_config,
-                compress,
                 compression_level,
                 task_id,
             )
@@ -830,14 +983,11 @@ pub async fn pack_section(
     .map_err(|e| MagicError::WriteError(format!("Pack task failed: {}", e)))?
 }
 
-#[allow(clippy::too_many_arguments)]
 fn pack_section_blocking(
     app: &tauri::AppHandle,
     input_dir: String,
     output_name: String,
     format: String,
-    use_fs_config: bool,
-    compress: bool,
     compression_level: Option<u8>,
     task_id: Option<u64>,
 ) -> Result<()> {
@@ -869,13 +1019,12 @@ fn pack_section_blocking(
     let (fs_config, file_contexts) = crate::fs::fscontext::find_sidecars(project, &section_name);
 
     let opts = crate::fs::pack::PackOptions {
-        fs_config: if use_fs_config { fs_config } else { None },
-        file_contexts: if use_fs_config { file_contexts } else { None },
+        fs_config,
+        file_contexts,
         label: None,
         uuid: None,
         // Фиксированное время: два прогона дают побайтово одинаковый образ.
         timestamp: Some(0),
-        compress_erofs: compress,
         erofs_compression_level: compression_level,
     };
 
@@ -1661,6 +1810,7 @@ pub async fn extract_payload(
     partitions: Vec<String>,
     output_dir: String,
     partition_task_ids: Option<std::collections::HashMap<String, u64>>,
+    delete_payload: Option<bool>,
 ) -> Result<()> {
     let input = PathBuf::from(&path);
     let output = PathBuf::from(&output_dir);
@@ -1674,7 +1824,19 @@ pub async fn extract_payload(
         ));
     }
 
-    payload::extract_partitions(app, &input, &partitions, &output, partition_task_ids).await
+    payload::extract_partitions(app, &input, &partitions, &output, partition_task_ids).await?;
+
+    if delete_payload.unwrap_or(false) {
+        fs::remove_file(&input).map_err(|err| {
+            MagicError::Io(format!(
+                "Partitions extracted, but failed to delete payload.bin {}: {}",
+                input.display(),
+                err
+            ))
+        })?;
+    }
+
+    Ok(())
 }
 
 #[tauri::command]

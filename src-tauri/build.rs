@@ -11,19 +11,33 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=../tools/APKEditor.jar");
 
-    // Примеры плагинов поставляются ресурсами приложения; без них
-    // встроенная библиотека окажется пустой.
+    // Встроенные плагины — самостоятельные zip-архивы в resources/plugins.
+    // Список не зашит в код: любой добавленный сюда *.zip автоматически
+    // попадает в ресурсы приложения и пересобирает build script.
     let plugins = std::path::Path::new("resources/plugins");
-    for file in [
-        "plugins.json",
-        "coloros16-hals.zip",
-        "coloros17-engineer-hal.zip",
-    ] {
-        let path = plugins.join(file);
-        if !path.is_file() {
-            panic!("src-tauri/resources/plugins/{} is missing", file);
-        }
-        println!("cargo:rerun-if-changed={}", path.display());
+    if !plugins.is_dir() {
+        panic!("src-tauri/resources/plugins is missing");
     }
+    let mut archives = 0usize;
+    for entry in std::fs::read_dir(plugins)
+        .unwrap_or_else(|err| panic!("cannot read {}: {}", plugins.display(), err))
+    {
+        let path = entry
+            .unwrap_or_else(|err| panic!("cannot read plugin entry: {}", err))
+            .path();
+        let is_zip = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("zip"))
+            .unwrap_or(false);
+        if is_zip && path.is_file() {
+            archives += 1;
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
+    if archives == 0 {
+        panic!("src-tauri/resources/plugins contains no plugin archives");
+    }
+    println!("cargo:rerun-if-changed={}", plugins.display());
     tauri_build::build()
 }

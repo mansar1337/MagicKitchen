@@ -33,9 +33,7 @@
     "targets": "all",
     "resources": {
       "../tools/APKEditor.jar": "APKEditor.jar",
-      "resources/plugins/coloros16-hals.zip": "plugins/coloros16-hals.zip",
-      "resources/plugins/coloros17-engineer-hal.zip": "plugins/coloros17-engineer-hal.zip",
-      "resources/plugins/plugins.json": "plugins/plugins.json"
+      "resources/plugins/*": "plugins"
     },
     "icon": [
       "icons/32x32.png",

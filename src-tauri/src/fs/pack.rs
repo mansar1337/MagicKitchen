@@ -46,9 +46,8 @@ pub struct PackOptions {
     /// Фиксированное время сборки вместо текущего: делает образ
     /// воспроизводимым. Значение `None` — текущее время.
     pub timestamp: Option<u64>,
-    /// `true` — жать erofs (lz4hc), `false` — сохранять данные как есть.
-    pub compress_erofs: bool,
-    /// Уровень lz4hc (0–12). `None` — уровень mkfs.erofs по умолчанию.
+    /// Уровень lz4hc (0–12) для EROFS. Сжатие lz4hc включено всегда;
+    /// `None` — уровень mkfs.erofs по умолчанию.
     pub erofs_compression_level: Option<u8>,
 }
 
@@ -407,9 +406,7 @@ fn pack_erofs(
 
     progress("Creating EROFS image", 60);
     let mut cmd = Command::new("mkfs.erofs");
-    if let Some(arg) = erofs_compression_arg(opts) {
-        cmd.arg(arg);
-    }
+    cmd.arg(erofs_compression_arg(opts));
     if let Some(label) = &opts.label {
         cmd.arg("-L").arg(label);
     }
@@ -441,15 +438,13 @@ fn pack_erofs(
     })
 }
 
-/// Аргумент сжатия для mkfs.erofs: `None` — собирать образ без сжатия.
-fn erofs_compression_arg(opts: &PackOptions) -> Option<String> {
-    if !opts.compress_erofs {
-        return None;
-    }
-    Some(match opts.erofs_compression_level {
+/// Аргумент сжатия для mkfs.erofs. EROFS всегда собирается с lz4hc:
+/// пользователь выбирает только уровень (0–12).
+fn erofs_compression_arg(opts: &PackOptions) -> String {
+    match opts.erofs_compression_level {
         Some(level) => format!("-zlz4hc,level={}", level.min(EROFS_MAX_COMPRESSION_LEVEL)),
         None => "-zlz4hc".to_string(),
-    })
+    }
 }
 
 // ─── обход дерева ───────────────────────────────────────────────────────────
@@ -669,7 +664,6 @@ mod tests {
             fs_config: Some(write_sidecar(fs_config)),
             file_contexts: Some(write_contexts(contexts)),
             timestamp: Some(0),
-            compress_erofs: true,
             ..Default::default()
         }
     }
@@ -727,22 +721,13 @@ mod tests {
     #[test]
     fn erofs_compression_level_builds_mkfs_argument() {
         let mut opts = PackOptions::default();
-        assert_eq!(erofs_compression_arg(&opts), None);
-
-        opts.compress_erofs = true;
-        assert_eq!(erofs_compression_arg(&opts).as_deref(), Some("-zlz4hc"));
+        assert_eq!(erofs_compression_arg(&opts), "-zlz4hc");
 
         opts.erofs_compression_level = Some(9);
-        assert_eq!(
-            erofs_compression_arg(&opts).as_deref(),
-            Some("-zlz4hc,level=9")
-        );
+        assert_eq!(erofs_compression_arg(&opts), "-zlz4hc,level=9");
 
         opts.erofs_compression_level = Some(40);
-        assert_eq!(
-            erofs_compression_arg(&opts).as_deref(),
-            Some("-zlz4hc,level=12")
-        );
+        assert_eq!(erofs_compression_arg(&opts), "-zlz4hc,level=12");
     }
 
     #[test]

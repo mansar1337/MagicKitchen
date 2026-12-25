@@ -10,8 +10,10 @@ src-tauri/target/
 
 # Local firmware/image fixtures (often several gigabytes)
 Magic_flyme/
+Magic_*/
 *.img
 payload.bin
+session-*.md
 
 # Node
 node_modules/

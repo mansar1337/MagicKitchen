@@ -9,6 +9,8 @@
 //! нетекстовый файл он открывать не должен — сохранение испортило бы его.
 
 use crate::error::{MagicError, Result};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,6 +19,11 @@ use std::path::{Path, PathBuf};
 /// редактируемом виде всё равно бесполезно, а читать целиком — это
 /// уже не просмотр, а отдельная задача.
 pub const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Предел HEX-редактора. Байты передаются через IPC одной base64-строкой,
+/// поэтому слишком большой файл не только съел бы память, но и гонял бы
+/// десятки мегабайт JSON на каждое открытие и сохранение.
+pub const MAX_HEX_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Лимит для JSON-таблицы ресурсов: настоящий `resources.arsc` бывает
 /// большим, а его JSON-представление ещё больше — в несколько раз
@@ -109,6 +116,20 @@ pub struct TextFile {
     pub path: String,
     pub size: u64,
     pub content: String,
+}
+
+/// Файл, открытый в HEX-редакторе. Байты лежат в base64: JSON-массив
+/// чисел на файле в несколько мегабайт раздувается в разы сильнее.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HexFile {
+    pub name: String,
+    /// Для файла на диске — его путь, для записи apk — путь самого apk.
+    pub path: String,
+    /// Имя записи внутри архива; `None` у обычного файла на диске.
+    pub entry: Option<String>,
+    pub size: u64,
+    pub data: String,
 }
 
 /// Содержимое одной папки раздела. `sub_path` — путь внутри раздела,
@@ -289,6 +310,113 @@ pub fn write_text(path: &Path, content: &str) -> Result<()> {
         "explorer: saved {} ({} bytes)",
         path.display(),
         content.len()
+    );
+    Ok(())
+}
+
+/// Ошибка превышения лимита HEX-редактора: одна формулировка и для
+/// файлов на диске, и для записей внутри apk.
+pub(crate) fn hex_size_error(size: u64) -> MagicError {
+    MagicError::Io(format!(
+        "File is too large to edit in hex ({} of {})",
+        format_size(size),
+        format_size(MAX_HEX_BYTES)
+    ))
+}
+
+/// Собирает [`HexFile`] из уже прочитанных байт. Проверка размера здесь
+/// же: так её не забудет ни дисковый файл, ни запись apk.
+pub(crate) fn hex_file_from_bytes(
+    name: String,
+    path: String,
+    entry: Option<String>,
+    bytes: Vec<u8>,
+) -> Result<HexFile> {
+    let size = bytes.len() as u64;
+    if size > MAX_HEX_BYTES {
+        return Err(hex_size_error(size));
+    }
+
+    Ok(HexFile {
+        name,
+        path,
+        entry,
+        size,
+        data: STANDARD.encode(bytes),
+    })
+}
+
+/// Читает файл для HEX-редактора целиком: бинарник не обязан быть
+/// текстом, поэтому проверок на UTF-8 и NUL здесь нет.
+pub fn read_hex(path: &Path) -> Result<HexFile> {
+    let meta =
+        fs::metadata(path).map_err(|e| MagicError::Io(format!("Cannot open file: {}", e)))?;
+
+    if meta.is_dir() {
+        return Err(MagicError::Io("This is a folder".into()));
+    }
+    if !meta.is_file() {
+        return Err(MagicError::Io("Not a regular file".into()));
+    }
+    if meta.len() > MAX_HEX_BYTES {
+        return Err(hex_size_error(meta.len()));
+    }
+
+    let bytes = fs::read(path)?;
+    hex_file_from_bytes(
+        path.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        path.to_string_lossy().into_owned(),
+        None,
+        bytes,
+    )
+}
+
+/// Разбирает base64 из HEX-редактора и проверяет лимит до записи на
+/// диск: иначе слишком большой буфер успел бы обрезать файл.
+pub fn decode_hex_data(data_base64: &str) -> Result<Vec<u8>> {
+    let bytes = STANDARD
+        .decode(data_base64)
+        .map_err(|e| MagicError::WriteError(format!("Invalid hex data: {}", e)))?;
+
+    if bytes.len() as u64 > MAX_HEX_BYTES {
+        return Err(MagicError::WriteError(format!(
+            "Refusing to write {} — the hex editor only handles up to {}",
+            format_size(bytes.len() as u64),
+            format_size(MAX_HEX_BYTES)
+        )));
+    }
+
+    Ok(bytes)
+}
+
+/// Сохраняет байты на месте, как и текстовый редактор: права и владелец
+/// файла в распакованном разделе должны остаться прежними.
+pub fn write_hex(path: &Path, data_base64: &str) -> Result<()> {
+    let bytes = decode_hex_data(data_base64)?;
+    let meta =
+        fs::metadata(path).map_err(|e| MagicError::Io(format!("Cannot open file: {}", e)))?;
+
+    if meta.is_dir() {
+        return Err(MagicError::Io("This is a folder".into()));
+    }
+    if !meta.is_file() {
+        return Err(MagicError::Io("Not a regular file".into()));
+    }
+
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(path)?;
+    file.write_all(&bytes)?;
+    file.flush()?;
+
+    tracing::info!(
+        "explorer: saved {} hex bytes to {}",
+        bytes.len(),
+        path.display()
     );
     Ok(())
 }
@@ -712,5 +840,49 @@ mod tests {
 
         assert_eq!(link.kind, "link");
         assert!(link.text, "ссылка на текст должна открываться в редакторе");
+    }
+
+    /// HEX-редактор читает и бинарник, пишет его на месте и сохраняет
+    /// права файла — как и текстовый.
+    #[test]
+    fn reads_and_writes_binary_files_for_hex() {
+        let dir = temp_section();
+        let path = dir.path().join("vendor/lib/libfoo.so");
+        let original = fs::read(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+        let file = read_hex(&path).unwrap();
+        assert_eq!(file.name, "libfoo.so");
+        assert_eq!(file.entry, None);
+        assert_eq!(file.size, original.len() as u64);
+        assert_eq!(STANDARD.decode(&file.data).unwrap(), original);
+
+        let updated = [0xde, 0xad, 0xbe, 0xef, 0x00, 0xff];
+        write_hex(&path, &STANDARD.encode(updated)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), updated);
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640, "сохранение сбросило права файла");
+        assert_eq!(read_hex(&path).unwrap().size, updated.len() as u64);
+    }
+
+    /// Мусор в base64, папка и слишком большой файл отклоняются до
+    /// записи: иначе можно было бы обрезать файл.
+    #[test]
+    fn rejects_bad_and_oversized_hex_files() {
+        let dir = temp_section();
+        let path = dir.path().join("vendor/lib/libfoo.so");
+
+        assert!(write_hex(&path, "not base64!!").is_err());
+        assert!(read_hex(&dir.path().join("vendor")).is_err());
+
+        let huge = dir.path().join("vendor/huge.bin");
+        let file = fs::File::create(&huge).unwrap();
+        file.set_len(MAX_HEX_BYTES + 1).unwrap();
+        let err = read_hex(&huge).unwrap_err();
+        assert!(err.to_string().contains("too large"), "{}", err);
+
+        let too_big = vec![0u8; MAX_HEX_BYTES as usize + 1];
+        let err = write_hex(&path, &STANDARD.encode(too_big)).unwrap_err();
+        assert!(err.to_string().contains("Refusing to write"), "{}", err);
     }
 }

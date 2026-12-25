@@ -300,6 +300,116 @@ pub fn read_file(apk: &Path, name: &str) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Читает запись apk для HEX-редактора. Размер ограничивается до
+/// распаковки в память: сжатая запись может развернуться в гигабайты.
+pub fn read_hex(apk: &Path, name: &str) -> Result<crate::fs::explore::HexFile> {
+    use std::io::Read;
+
+    let file =
+        fs::File::open(apk).map_err(|e| MagicError::Io(format!("Cannot open apk: {}", e)))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| MagicError::ParseError(format!("Not a readable apk: {}", e)))?;
+
+    let entry = archive
+        .by_name(name)
+        .map_err(|_| MagicError::Io(format!("{} not found in the apk", name)))?;
+
+    if entry.is_dir() {
+        return Err(MagicError::Io("This is a folder".into()));
+    }
+
+    let declared = entry.size();
+    if declared > crate::fs::explore::MAX_HEX_BYTES {
+        return Err(crate::fs::explore::hex_size_error(declared));
+    }
+
+    // `take` на один байт больше лимита страхует и от вранья в заголовке
+    // записи: helper вернёт ошибку, но память не разрастётся.
+    let mut buf = Vec::with_capacity(declared.min(crate::fs::explore::MAX_HEX_BYTES) as usize);
+    entry
+        .take(crate::fs::explore::MAX_HEX_BYTES + 1)
+        .read_to_end(&mut buf)?;
+
+    crate::fs::explore::hex_file_from_bytes(
+        leaf(name),
+        apk.to_string_lossy().into_owned(),
+        Some(name.to_string()),
+        buf,
+    )
+}
+
+/// Перезаписывает одну запись apk, сохраняя остальные без перепаковки:
+/// `raw_copy_file` переносит сжатые данные как есть, а исходный файл
+/// заменяется атомарно через временный архив рядом.
+pub fn write_entry_bytes(apk: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+
+    if !apk.is_file() {
+        return Err(MagicError::Io("Apk not found".into()));
+    }
+
+    let meta = fs::metadata(apk).map_err(|e| MagicError::Io(format!("Cannot open apk: {}", e)))?;
+    let source =
+        fs::File::open(apk).map_err(|e| MagicError::Io(format!("Cannot open apk: {}", e)))?;
+    let mut archive = zip::ZipArchive::new(source)
+        .map_err(|e| MagicError::ParseError(format!("Not a readable apk: {}", e)))?;
+    let index = archive
+        .index_for_name(name)
+        .ok_or_else(|| MagicError::Io(format!("{} not found in the apk", name)))?;
+
+    let comment = archive.comment().to_vec();
+    let parent = apk
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|e| MagicError::WriteError(format!("Cannot create temporary apk: {}", e)))?;
+
+    {
+        let mut writer = zip::ZipWriter::new(tmp.as_file_mut());
+        for i in 0..archive.len() {
+            let entry = archive
+                .by_index_raw(i)
+                .map_err(|e| MagicError::ParseError(format!("Cannot read apk entry: {}", e)))?;
+            if i == index {
+                if entry.is_dir() {
+                    return Err(MagicError::Io(format!("{} is a folder", name)));
+                }
+                let options = entry.options();
+                drop(entry);
+                writer.start_file(name, options).map_err(|e| {
+                    MagicError::WriteError(format!("Cannot rewrite {}: {}", name, e))
+                })?;
+                writer
+                    .write_all(bytes)
+                    .map_err(|e| MagicError::WriteError(format!("Cannot write {}: {}", name, e)))?;
+            } else {
+                writer
+                    .raw_copy_file(entry)
+                    .map_err(|e| MagicError::ParseError(format!("Cannot copy apk entry: {}", e)))?;
+            }
+        }
+        writer.set_raw_comment(comment.into_boxed_slice());
+        writer
+            .finish()
+            .map_err(|e| MagicError::WriteError(format!("Cannot finish apk: {}", e)))?;
+    }
+
+    tmp.as_file().sync_all().ok();
+    fs::set_permissions(tmp.path(), meta.permissions())?;
+    tmp.persist(apk).map_err(|e| {
+        MagicError::WriteError(format!("Cannot replace {}: {}", apk.display(), e.error))
+    })?;
+
+    tracing::info!(
+        "apk: wrote {} bytes into {} entry {}",
+        bytes.len(),
+        apk.display(),
+        name
+    );
+    Ok(())
+}
+
 /// Все dex файла в корне архива.
 pub fn dex_files(apk: &Path, work: &Path) -> Result<Vec<DexFile>> {
     let file =
@@ -2052,6 +2162,7 @@ mod tests {
             zip.write_all(b"x").unwrap();
         }
         zip.add_directory("res/empty/", options).unwrap();
+        zip.set_raw_comment(b"test apk comment".to_vec().into_boxed_slice());
         zip.finish().unwrap();
 
         (dir, apk)
@@ -2356,5 +2467,56 @@ mod tests {
             }
         }
         assert!(last > 80);
+    }
+
+    /// HEX-редактор читает запись apk и перезаписывает только её:
+    /// остальные файлы, папки и права самого архива остаются на месте.
+    #[test]
+    fn reads_and_rewrites_one_apk_entry_for_hex() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_dir, apk) = test_apk();
+        fs::set_permissions(&apk, fs::Permissions::from_mode(0o640)).unwrap();
+
+        let original_manifest = read_file(&apk, "AndroidManifest.xml").unwrap();
+        let replacement = b"\x00\x01\x02replaced bytes\xff";
+        write_entry_bytes(&apk, "res/drawable/icon.png", replacement).unwrap();
+
+        assert_eq!(
+            read_file(&apk, "res/drawable/icon.png").unwrap(),
+            replacement
+        );
+        assert_eq!(
+            read_file(&apk, "AndroidManifest.xml").unwrap(),
+            original_manifest
+        );
+        assert_eq!(
+            fs::metadata(&apk).unwrap().permissions().mode() & 0o777,
+            0o640,
+            "замена архива сбросила его права"
+        );
+        let file = fs::File::open(&apk).unwrap();
+        let archive = zip::ZipArchive::new(file).unwrap();
+        assert_eq!(archive.comment(), b"test apk comment");
+        drop(archive);
+
+        // Архив по-прежнему читается как apk: папки и dex на месте.
+        let project = apk.parent().unwrap().to_path_buf();
+        let work = work_dir(&apk, &project);
+        let entries = list(&apk, &work, "").unwrap();
+        assert!(entries.iter().any(|e| e.path == "res"));
+        assert!(entries.iter().any(|e| e.path == "classes.dex"));
+
+        let hex = read_hex(&apk, "res/drawable/icon.png").unwrap();
+        assert_eq!(hex.name, "icon.png");
+        assert_eq!(hex.path, apk.to_string_lossy());
+        assert_eq!(hex.entry.as_deref(), Some("res/drawable/icon.png"));
+        assert_eq!(
+            crate::fs::explore::decode_hex_data(&hex.data).unwrap(),
+            replacement
+        );
+
+        assert!(write_entry_bytes(&apk, "missing.bin", b"x").is_err());
+        assert!(read_hex(&apk, "missing.bin").is_err());
     }
 }
